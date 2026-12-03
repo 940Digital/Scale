@@ -261,3 +261,53 @@ export async function getArtistSongs(artist: { id: string; name: string }, offse
     nextOffset: page.offset + page.items.length,
   };
 }
+
+// ---------- Playlists: make, rename, delete ----------
+
+/** Makes a new private playlist. Since Feb 2026 this is POST /me/playlists. */
+export function createPlaylist(name: string): Promise<Playlist> {
+  return request<Playlist>('/me/playlists', {
+    method: 'POST',
+    body: JSON.stringify({ name, public: false, description: 'Made in Broskify.' }),
+  });
+}
+
+/** Adds any number of songs, 100 at a time (Spotify's limit per request). */
+export async function addAllToPlaylist(playlistId: string, uris: string[]): Promise<void> {
+  for (let i = 0; i < uris.length; i += 100) await addToPlaylist(playlistId, uris.slice(i, i + 100));
+}
+
+export function renamePlaylist(playlistId: string, name: string): Promise<void> {
+  return request<null>(`/playlists/${encodeURIComponent(playlistId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  }).then(() => {});
+}
+
+/**
+ * Takes a playlist out of her library. For a playlist she made this is Spotify's "Delete";
+ * Spotify keeps it for a while, so putting it back (Undo) works. Since Feb 2026 both use /me/library.
+ */
+export function removePlaylistFromLibrary(playlistUri: string): Promise<void> {
+  return request<null>(`/me/library?uris=${encodeURIComponent(playlistUri)}`, { method: 'DELETE' }).then(() => {});
+}
+
+export function restorePlaylistToLibrary(playlistUri: string): Promise<void> {
+  return request<null>(`/me/library?uris=${encodeURIComponent(playlistUri)}`, { method: 'PUT' }).then(() => {});
+}
+
+/** Loads every song of a list, page by page, up to `cap` songs. */
+export async function getAllSongs(
+  fetchPage: (offset: number) => Promise<Page<Track>>,
+  cap = 500,
+): Promise<{ songs: Track[]; capped: boolean }> {
+  const songs: Track[] = [];
+  let offset = 0;
+  for (;;) {
+    const page = await fetchPage(offset);
+    songs.push(...page.items);
+    offset = page.nextOffset ?? page.offset + Math.max(page.items.length, 1);
+    if (songs.length >= cap) return { songs: songs.slice(0, cap), capped: true };
+    if (page.next === null || offset >= page.total || page.items.length === 0) return { songs, capped: false };
+  }
+}

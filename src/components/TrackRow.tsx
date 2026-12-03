@@ -1,16 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { Track } from '../api/spotify';
 import {
   AddToListIcon,
   AlbumIcon,
   ArtistIcon,
-  DotsIcon,
   LikedFilledIcon,
   LikedIcon,
   QueueIcon,
   TrashIcon,
 } from './icons';
+import { ActionMenu, type Action } from './ActionMenu';
 import { useSongActions } from './SongActions';
 import { formatTime } from './time';
 
@@ -25,7 +24,6 @@ export interface RowContext {
   hideArtistId?: string;
 }
 
-type Action = { key: string; label: string; icon: ReactNode; tone: string; run: () => void };
 
 /** A song laid out like a line in a book's table of contents. Never shows artwork. */
 export const TrackRow = memo(function TrackRow({
@@ -145,117 +143,13 @@ export const TrackRow = memo(function TrackRow({
         </button>
       )}
       {a.finePointer && (
-        <SongMenu label={`More for ${track.name}`} actions={menuActions} onOpen={() => a.checkLiked(track.uri)} />
+        <ActionMenu label={`More for ${track.name}`} actions={menuActions} onOpen={() => a.checkLiked(track.uri)} />
       )}
     </li>
   );
 });
 
 /* ---------- Desktop: "..." button and its menu ---------- */
-
-function SongMenu({ label, actions, onOpen }: { label: string; actions: Action[]; onOpen: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  const close = useCallback((refocus = false) => {
-    setOpen(false);
-    setPos(null);
-    if (refocus) btnRef.current?.focus();
-  }, []);
-
-  // Place the menu under the button, or above it when there is no room below.
-  useLayoutEffect(() => {
-    if (!open) return;
-    const b = btnRef.current?.getBoundingClientRect();
-    const m = menuRef.current;
-    if (!b || !m) return;
-    const h = m.offsetHeight;
-    const w = m.offsetWidth;
-    const below = b.bottom + 6;
-    const top = below + h > window.innerHeight - 8 ? Math.max(8, b.top - h - 6) : below;
-    const left = Math.min(Math.max(8, b.right - w), window.innerWidth - w - 8);
-    setPos({ top, left });
-    m.querySelector<HTMLButtonElement>('button')?.focus();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!menuRef.current?.contains(t) && !btnRef.current?.contains(t)) close();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close(true);
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
-        const i = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next = e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
-        items[next]?.focus();
-      }
-    };
-    const onScroll = () => close();
-    window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', onScroll);
-    return () => {
-      window.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', onScroll);
-    };
-  }, [open, close]);
-
-  return (
-    <>
-      <button
-        ref={btnRef}
-        type="button"
-        className={`entry__more${open ? ' entry__more--open' : ''}`}
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => {
-          if (open) return close();
-          onOpen();
-          setOpen(true);
-        }}
-      >
-        <DotsIcon size={24} />
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="menu"
-            role="menu"
-            aria-label={label}
-            style={pos ? { top: pos.top, left: pos.left } : { visibility: 'hidden', top: 0, left: 0 }}
-          >
-            {actions.map((x) => (
-              <button
-                key={x.key}
-                type="button"
-                role="menuitem"
-                className={`menu__item menu__item--${x.tone}`}
-                onClick={() => {
-                  close(true);
-                  x.run();
-                }}
-              >
-                <span className="menu__icon">{x.icon}</span>
-                {x.label}
-              </button>
-            ))}
-          </div>,
-          document.body,
-        )}
-    </>
-  );
-}
 
 /* ---------- Phones and tablets: swipe the song sideways ---------- */
 

@@ -1,17 +1,27 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  addAllToPlaylist,
   addToPlaylist,
   ApiError,
   areLiked,
+  createPlaylist,
+  getAllSongs,
+  getLikedSongs,
+  getPlaylistSongs,
   likeSongs,
   playlistSongCount,
+  removePlaylistFromLibrary,
+  renamePlaylist as renamePlaylistApi,
+  restorePlaylistToLibrary,
   unlikeSongs,
+  type Page,
   type Playlist,
   type Track,
 } from '../api/spotify';
 import { session, SignedOutError } from '../auth/session';
 import { usePlayer } from '../player/PlayerProvider';
-import { CloseIcon } from './icons';
+import { AskDialog, type Ask } from './Dialogs';
+import { CloseIcon, LikedIcon } from './icons';
 import { ListStatus } from './ListStatus';
 import { LoadMoreSentinel } from './LoadMoreSentinel';
 import { useMediaQuery } from './useMediaQuery';
@@ -28,6 +38,16 @@ interface SongActionsValue {
   checkLiked: (uri: string) => void;
   toggleLike: (track: Track) => void;
   queue: (track: Track) => void;
+  /** Adds every song of a list (up to 500) to her queue. */
+  queueList: (name: string, fetchPage: (offset: number) => Promise<Page<Track>>) => void;
+  /** Opens the list of playlists to add one to her queue. */
+  pickPlaylistForQueue: () => void;
+  createPlaylistFromQueue: () => void;
+  renamePlaylist: (p: Playlist) => void;
+  deletePlaylist: (p: Playlist) => void;
+  /** Saved in her library (so "Remove" makes sense), as opposed to opened from search. */
+  inLibrary: (p: Playlist) => boolean;
+  isOwner: (p: Playlist) => boolean;
   choosePlaylistFor: (track: Track) => void;
   openAlbum: (albumId: string) => void;
   openArtist: (artist: { id: string; name: string }) => void;
@@ -49,8 +69,12 @@ export function useSongActions(): SongActionsValue {
 const MSG = {
   permission: 'Broskify needs your OK for this. Please sign in again to allow it.',
   failed: "That didn't work. Please check your internet connection and try again.",
-  noPlayer: 'Start a song first, then you can add songs to the queue.',
+  queueTooBig: 'Your queue is full (1,000 songs).',
 };
+
+const QUEUE_CAP = 500;
+
+type Picking = { kind: 'add'; track: Track } | { kind: 'queue' };
 
 export function SongActionsProvider({
   children,
@@ -59,6 +83,9 @@ export function SongActionsProvider({
   playlists,
   onOpenAlbum,
   onOpenArtist,
+  onOpenPlaylist,
+  onPlaylistRenamed,
+  onPlaylistGone,
 }: {
   children: ReactNode;
   meId: string | null;
@@ -66,12 +93,28 @@ export function SongActionsProvider({
   playlists: PagedList<Playlist>;
   onOpenAlbum: (albumId: string) => void;
   onOpenArtist: (artist: { id: string; name: string }) => void;
+  onOpenPlaylist: (p: Playlist) => void;
+  onPlaylistRenamed: (p: Playlist) => void;
+  onPlaylistGone: (p: Playlist) => void;
 }) {
   const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
-  const { queue: queueSong } = usePlayer();
+  const { queueSongs, userQueue } = usePlayer();
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const askText = useCallback(
+    (title: string, label: string, initial: string, confirm: string) =>
+      new Promise<string | null>((resolve) => setAsk({ kind: 'text', title, label, initial, confirm, resolve })),
+    [],
+  );
+  const askConfirm = useCallback(
+    (title: string, body: string, confirm: string) =>
+      new Promise<boolean>((resolve) => setAsk({ kind: 'confirm', title, body, confirm, resolve })),
+    [],
+  );
+  const queueRef = useRef(userQueue);
+  queueRef.current = userQueue;
   const [likedMap, setLikedMap] = useState<Record<string, boolean>>({});
   const [toastState, setToast] = useState<Toast | null>(null);
-  const [picking, setPicking] = useState<Track | null>(null);
+  const [picking, setPicking] = useState<Picking | null>(null);
   const toastId = useRef(0);
   const pending = useRef(new Set<string>());
   const openSwipe = useRef<(() => void) | null>(null);
@@ -167,19 +210,99 @@ export function SongActionsProvider({
 
   const queue = useCallback(
     (track: Track) => {
-      queueSong(track.uri)
-        .then(() => toast(`Added "${track.name}" to your queue.`))
-        .catch((err) => {
-          if (err instanceof ApiError && err.status === 404) toast(MSG.noPlayer);
-          else fail(err);
-        });
+      if (queueRef.current.length >= 1000) return toast(MSG.queueTooBig);
+      queueSongs([track]);
+      toast(`Added "${track.name}" to your queue.`);
     },
-    [queueSong, toast, fail],
+    [queueSongs, toast],
+  );
+
+  const queueList = useCallback(
+    (name: string, fetchPage: (offset: number) => Promise<Page<Track>>) => {
+      toast(`Adding the songs from ${name} to your queue...`);
+      getAllSongs(fetchPage, QUEUE_CAP)
+        .then(({ songs, capped }) => {
+          if (!songs.length) return toast(`${name} has no songs to add.`);
+          queueSongs(songs);
+          const n = `${songs.length} ${songs.length === 1 ? 'song' : 'songs'}`;
+          toast(capped ? `Added the first ${n} from ${name} to your queue.` : `Added ${n} from ${name} to your queue.`);
+        })
+        .catch(fail);
+    },
+    [queueSongs, toast, fail],
   );
 
   const canEdit = useCallback(
     (p: Playlist) => !!p.collaborative || (!!meId && p.owner?.id === meId),
     [meId],
+  );
+  const isOwner = useCallback((p: Playlist) => !!meId && p.owner?.id === meId, [meId]);
+  const inLibrary = useCallback((p: Playlist) => playlists.items.some((x) => x.id === p.id), [playlists.items]);
+
+  const createPlaylistFromQueue = useCallback(() => {
+    const uris = queueRef.current.map((e) => e.track.uri);
+    if (!uris.length) return;
+    const today = new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+    void askText('Make a playlist from your queue', 'Playlist name', `My queue, ${today}`, 'Make playlist').then(
+      (name) => {
+        if (!name) return;
+        createPlaylist(name)
+          .then(async (p) => {
+            await addAllToPlaylist(p.id, uris);
+            const made: Playlist = { ...p, items: { total: uris.length } };
+            playlists.insertAt(0, made);
+            toast(`Made the playlist ${name} with ${uris.length} ${uris.length === 1 ? 'song' : 'songs'}.`, {
+              label: 'Open it',
+              run: () => onOpenPlaylist(made),
+            });
+          })
+          .catch(fail);
+      },
+    );
+  }, [askText, playlists, toast, fail, onOpenPlaylist]);
+
+  const renamePlaylist = useCallback(
+    (p: Playlist) => {
+      void askText('Rename playlist', 'New name', p.name, 'Rename').then((name) => {
+        if (!name || name === p.name) return;
+        renamePlaylistApi(p.id, name)
+          .then(() => {
+            onPlaylistRenamed({ ...p, name });
+            toast(`Renamed to ${name}.`);
+          })
+          .catch(fail);
+      });
+    },
+    [askText, onPlaylistRenamed, toast, fail],
+  );
+
+  const deletePlaylist = useCallback(
+    (p: Playlist) => {
+      const mine = isOwner(p);
+      const title = mine ? `Delete ${p.name}?` : `Remove ${p.name} from your library?`;
+      const body = mine
+        ? 'It disappears from your playlists. You can undo this right after.'
+        : 'You can still find it again in Search. You can undo this right after.';
+      void askConfirm(title, body, mine ? 'Delete' : 'Remove').then((ok) => {
+        if (!ok) return;
+        const at = playlists.items.findIndex((x) => x.id === p.id);
+        removePlaylistFromLibrary(p.uri)
+          .then(() => {
+            playlists.removeWhere((x) => x.id === p.id);
+            onPlaylistGone(p);
+            toast(mine ? `Deleted ${p.name}.` : `Removed ${p.name}.`, {
+              label: 'Undo',
+              run: () => {
+                restorePlaylistToLibrary(p.uri)
+                  .then(() => playlists.insertAt(at < 0 ? 0 : at, p))
+                  .catch(fail);
+              },
+            });
+          })
+          .catch(fail);
+      });
+    },
+    [isOwner, askConfirm, playlists, onPlaylistGone, toast, fail],
   );
 
   const claimSwipe = useCallback((close: () => void) => {
@@ -195,7 +318,14 @@ export function SongActionsProvider({
       checkLiked,
       toggleLike,
       queue,
-      choosePlaylistFor: setPicking,
+      queueList,
+      pickPlaylistForQueue: () => setPicking({ kind: 'queue' }),
+      createPlaylistFromQueue,
+      renamePlaylist,
+      deletePlaylist,
+      inLibrary,
+      isOwner,
+      choosePlaylistFor: (track: Track) => setPicking({ kind: 'add', track }),
       openAlbum: onOpenAlbum,
       openArtist: onOpenArtist,
       toast,
@@ -203,7 +333,26 @@ export function SongActionsProvider({
       canEdit,
       claimSwipe,
     }),
-    [finePointer, meId, isLiked, checkLiked, toggleLike, queue, onOpenAlbum, onOpenArtist, toast, fail, canEdit, claimSwipe],
+    [
+      finePointer,
+      meId,
+      isLiked,
+      checkLiked,
+      toggleLike,
+      queue,
+      queueList,
+      createPlaylistFromQueue,
+      renamePlaylist,
+      deletePlaylist,
+      inLibrary,
+      isOwner,
+      onOpenAlbum,
+      onOpenArtist,
+      toast,
+      fail,
+      canEdit,
+      claimSwipe,
+    ],
   );
 
   return (
@@ -212,19 +361,27 @@ export function SongActionsProvider({
       <ToastDock toast={toastState} onDone={() => setToast(null)} />
       {picking && (
         <PlaylistPicker
-          track={picking}
+          picking={picking}
           playlists={playlists}
+          likedTotal={liked.total}
           canEdit={canEdit}
           onClose={() => setPicking(null)}
           onPicked={(p) => {
-            const track = picking;
+            const was = picking;
             setPicking(null);
-            addToPlaylist(p.id, [track.uri])
+            if (was.kind === 'queue') {
+              if (p === 'liked') queueList('Liked Songs', getLikedSongs);
+              else queueList(p.name, (offset) => getPlaylistSongs(p.id, offset));
+              return;
+            }
+            if (p === 'liked') return;
+            addToPlaylist(p.id, [was.track.uri])
               .then(() => toast(`Added to ${p.name}.`))
               .catch(fail);
           }}
         />
       )}
+      {ask && <AskDialog key={ask.title} ask={ask} onDone={() => setAsk(null)} />}
     </Ctx.Provider>
   );
 }
@@ -266,20 +423,26 @@ function ToastDock({ toast, onDone }: { toast: Toast | null; onDone: () => void 
   );
 }
 
-/** "Add to playlist": a sheet listing the playlists she can change. */
+/**
+ * A sheet listing her own playlists: "Add to playlist" for a song, or "Add a playlist to your queue"
+ * (which also offers Liked Songs). Only her own playlists show, because Spotify only shares their songs.
+ */
 function PlaylistPicker({
-  track,
+  picking,
   playlists,
+  likedTotal,
   canEdit,
   onClose,
   onPicked,
 }: {
-  track: Track;
+  picking: Picking;
   playlists: PagedList<Playlist>;
+  likedTotal: number | null;
   canEdit: (p: Playlist) => boolean;
   onClose: () => void;
-  onPicked: (p: Playlist) => void;
+  onPicked: (p: Playlist | 'liked') => void;
 }) {
+  const forQueue = picking.kind === 'queue';
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -301,15 +464,32 @@ function PlaylistPicker({
         <div className="picker__head">
           <div>
             <h2 id="picker-title" className="picker__title">
-              Add to playlist
+              {forQueue ? 'Add a playlist to your queue' : 'Add to playlist'}
             </h2>
-            <p className="picker__song">{track.name}</p>
+            <p className="picker__song">
+              {forQueue ? `Its songs go after the ones already in your queue (up to ${QUEUE_CAP}).` : picking.track.name}
+            </p>
           </div>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
             <CloseIcon size={20} /> Close
           </button>
         </div>
         <ul className="side-list picker__list">
+          {forQueue && (
+            <li>
+              <button type="button" className="side-item side-item--playlist" onClick={() => onPicked('liked')}>
+                <span className="side-item__icon" aria-hidden="true">
+                  <LikedIcon size={20} />
+                </span>
+                <span className="side-item__text">
+                  <span className="side-item__name">Liked Songs</span>
+                  {likedTotal != null && (
+                    <span className="side-item__sub">{`${likedTotal} ${likedTotal === 1 ? 'song' : 'songs'}`}</span>
+                  )}
+                </span>
+              </button>
+            </li>
+          )}
           {mine.map((p) => {
             const n = playlistSongCount(p);
             return (

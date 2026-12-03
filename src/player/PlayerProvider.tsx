@@ -1,8 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PLAYER_NAME } from '../config';
 import { session, SignedOutError } from '../auth/session';
-import { addToQueue, ApiError, setShuffle, startPlayback, transferPlayback, type PlayBody } from '../api/spotify';
-import { advanceQueue, pruneQueue, readQueue, saveQueue, type QueuedEntry } from './userQueue';
+import { addToQueue, ApiError, getQueue, setShuffle, startPlayback, transferPlayback, type PlayBody, type Track } from '../api/spotify';
+import {
+  advanceQueue,
+  appendToQueue,
+  makeEntries,
+  markSent,
+  readQueue,
+  reconcileQueue,
+  saveQueue,
+  shuffleQueue,
+  type QueuedEntry,
+} from './userQueue';
 
 export const MESSAGES = {
   premium:
@@ -32,22 +42,26 @@ interface PlayerContextValue {
   next: () => void;
   previous: () => void;
   seek: (ms: number) => void;
-  /** Adds a song after the current one. Rejects with ApiError if Spotify refuses. */
-  queue: (uri: string) => Promise<void>;
+  /** Adds songs to the end of her queue. */
+  queueSongs: (tracks: Track[]) => void;
+  /** Shuffles her queue (not the playlist). */
+  shuffleQueue: () => void;
   shuffle: boolean;
   toggleShuffle: () => void;
   /** Goes up by one whenever the songs coming up change (a song queued, shuffle switched). */
   queueVersion: number;
-  /** Songs she added to the queue that have not played yet, oldest first. They play before Next up. */
+  /** Her queue, in play order. It plays before Next up. */
   userQueue: QueuedEntry[];
-  /** Up Next passes Spotify's latest list here so songs that left the queue are forgotten. */
-  syncQueue: (apiUris: string[]) => void;
-  /**
-   * Plays a song from Up Next. `ahead` is its place in the whole list (0 for the very next song);
-   * `queued` says it is one she added, which is always reached by skipping forward.
-   */
-  jumpTo: (uri: string, ahead: number, queued: boolean) => void;
+  /** Up Next passes Spotify's latest list here, to check Spotify still holds the song it was handed. */
+  reconcile: (apiUris: string[]) => void;
+  /** Plays the song at `index` in her queue; the queued songs before it are skipped, as in Spotify. */
+  playQueued: (index: number) => void;
+  /** Plays a song from Next up. `ahead` is how many songs Spotify has before it (0 for the very next). */
+  jumpTo: (uri: string, ahead: number) => void;
 }
+
+/** Hand the next queued song to Spotify this long before the current song ends. */
+const FEED_BEFORE_END_MS = 15000;
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
@@ -112,8 +126,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const premiumBlocked = useRef(false);
   const [queueVersion, setQueueVersion] = useState(0);
   const bumpQueue = useCallback(() => setQueueVersion((v) => v + 1), []);
-  const [userQueue, setUserQueue] = useState<QueuedEntry[]>(readQueue);
+  const [userQueue, setUserQueueState] = useState<QueuedEntry[]>(readQueue);
+  // A ref copy so async steps (handing songs to Spotify) always see the latest queue.
+  const queueRef = useRef(userQueue);
+  const setUserQueue = useCallback((fn: (q: QueuedEntry[]) => QueuedEntry[]) => {
+    const next = fn(queueRef.current);
+    if (next === queueRef.current) return;
+    queueRef.current = next;
+    setUserQueueState(next);
+  }, []);
   useEffect(() => saveQueue(userQueue), [userQueue]);
+  const feeding = useRef<Promise<void> | null>(null);
+
+  /** Hands the first queued song to Spotify, once. Resolves when Spotify has it (or refused). */
+  const feedHead = useCallback((): Promise<void> => {
+    if (feeding.current) return feeding.current;
+    const head = queueRef.current[0];
+    if (!head || head.sentAt != null) return Promise.resolve();
+    feeding.current = addToQueue(head.track.uri, deviceRef.current)
+      .then(() => setUserQueue((q) => markSent(q, head.id, Date.now())))
+      .catch(() => {})
+      .finally(() => {
+        feeding.current = null;
+      });
+    return feeding.current;
+  }, [setUserQueue]);
   /** The song list last started with playTracks, so Up Next can jump within it. */
   const lastUris = useRef<string[]>([]);
   const keepAlive = useRef<HTMLAudioElement | null>(null);
@@ -245,24 +282,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (playback?.paused !== false) startKeepAlive();
         playerRef.current?.togglePlay().catch(() => showError(MESSAGES.playFailed));
       },
-      next: () => void playerRef.current?.nextTrack().catch(() => {}),
+      next: () => {
+        // Her queue comes first: make sure Spotify has the next queued song before skipping.
+        void feedHead().then(() => playerRef.current?.nextTrack().catch(() => {}));
+      },
       previous: () => void playerRef.current?.previousTrack().catch(() => {}),
       seek: (ms) => {
         setPlayback((p) => (p ? { ...p, position: ms } : p));
         setReceivedAt(Date.now());
         playerRef.current?.seek(ms).catch(() => {});
       },
-      queue: (uri) =>
-        addToQueue(uri, deviceRef.current).then(() => {
-          setUserQueue((q) => [...q, { uri, at: Date.now() }]);
-          bumpQueue();
-        }),
+      queueSongs: (tracks) => setUserQueue((q) => appendToQueue(q, makeEntries(tracks, Date.now()))),
+      shuffleQueue: () => setUserQueue((q) => shuffleQueue(q)),
       userQueue,
-      syncQueue: (apiUris) =>
-        setUserQueue((q) => {
-          const next = pruneQueue(q, apiUris, Date.now());
-          return next.length === q.length ? q : next;
-        }),
+      reconcile: (apiUris) => setUserQueue((q) => reconcileQueue(q, apiUris, Date.now())),
+      playQueued: (index) => {
+        const target = queueRef.current[index];
+        if (!target) return;
+        void (async () => {
+          // A song already handed to Spotify will play first whatever happens, so let it go by.
+          if (index > 0 && queueRef.current[0]?.sentAt != null) {
+            await playerRef.current?.nextTrack().catch(() => {});
+          }
+          setUserQueue((q) => {
+            const i = q.findIndex((e) => e.id === target.id);
+            return i < 0 ? q : q.slice(i);
+          });
+          await feedHead();
+          await playerRef.current?.nextTrack().catch(() => {});
+        })();
+      },
       shuffle: !!playback?.shuffle,
       toggleShuffle: () => {
         if (!playback) return;
@@ -277,12 +326,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           });
       },
       queueVersion,
-      jumpTo: (uri, ahead, queued) => {
+      jumpTo: (uri, ahead) => {
         const ctx = playback?.context?.uri ?? '';
         const inList = lastUris.current.indexOf(uri);
-        if (queued) {
-          skipForward(ahead);
-        } else if (!ctx && inList >= 0) {
+        if (!ctx && inList >= 0) {
           const w = queueWindow(lastUris.current, inList);
           play({ uris: w.uris, offset: { position: w.position } });
         } else if (/^spotify:(playlist|album):/.test(ctx)) {
@@ -293,7 +340,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [status, playback, receivedAt, notice, play, showError, startKeepAlive, bumpQueue, queueVersion, userQueue, skipForward],
+    [status, playback, receivedAt, notice, play, showError, startKeepAlive, bumpQueue, queueVersion, userQueue, skipForward, feedHead, setUserQueue],
   );
 
   // The loop lives in the page while signed in, and is removed on sign-out.
@@ -367,7 +414,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       ['play', () => { startKeepAlive(); void p()?.resume(); }],
       ['pause', () => void p()?.pause()],
       ['stop', () => void p()?.pause()],
-      ['nexttrack', () => void p()?.nextTrack()],
+      ['nexttrack', () => latest.current.next()],
       ['previoustrack', () => void p()?.previousTrack()],
       ['seekto', (d) => { if (d.seekTime != null) void p()?.seek(Math.round(d.seekTime * 1000)); }],
     ];
@@ -405,10 +452,37 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const currentTrack = playback?.track_window.current_track;
   const currentUri = currentTrack?.uri;
 
-  // A queued song starting means it (and any queued song skipped on the way) has left the queue.
+  // The first queued song starting means it has played: take it off her queue.
   useEffect(() => {
     if (currentUri) setUserQueue((q) => advanceQueue(q, currentUri));
-  }, [currentUri]);
+  }, [currentUri, setUserQueue]);
+
+  // Near the end of each song, hand Spotify the next queued song so it plays straight after.
+  const hasUnsent = userQueue.length > 0 && userQueue[0].sentAt == null;
+  const isPaused = playback ? playback.paused : true;
+  useEffect(() => {
+    if (!hasUnsent || isPaused || !playback) return;
+    const check = () => {
+      const left = playback.duration - (playback.position + (Date.now() - receivedAt));
+      if (left <= FEED_BEFORE_END_MS) void feedHead();
+    };
+    check();
+    const id = setInterval(check, 1000);
+    return () => clearInterval(id);
+  }, [hasUnsent, isPaused, playback, receivedAt, feedHead]);
+
+  // After starting something new, check Spotify still holds the queued song it was handed.
+  const checkedFor = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!currentUri || checkedFor.current === currentUri || queueRef.current[0]?.sentAt == null) return;
+    checkedFor.current = currentUri;
+    const t = setTimeout(() => {
+      getQueue()
+        .then((items) => setUserQueue((q) => reconcileQueue(q, items.map((x) => x.uri), Date.now())))
+        .catch(() => {});
+    }, 6000);
+    return () => clearTimeout(t);
+  }, [currentUri, setUserQueue]);
   const paused = playback ? playback.paused : true;
   useEffect(() => {
     const el = keepAlive.current;

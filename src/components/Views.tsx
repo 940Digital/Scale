@@ -4,6 +4,7 @@ import {
   getAlbum,
   getAlbumSongs,
   getArtistSongs,
+  getLikedSongs,
   getPlaylistSongs,
   isListingNotAllowed,
   playlistSongCount,
@@ -13,7 +14,8 @@ import {
   type Track,
 } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
-import { BackIcon } from './icons';
+import { ActionMenu, type Action } from './ActionMenu';
+import { BackIcon, PencilIcon, QueueIcon, TrashIcon } from './icons';
 import { useSongActions } from './SongActions';
 import { SongList } from './SongList';
 import type { RowContext } from './TrackRow';
@@ -26,6 +28,8 @@ function ViewHeader({
   onPlay,
   playDisabled,
   onBack,
+  actions,
+  menuLabel,
 }: {
   kicker: string;
   title: string;
@@ -33,6 +37,9 @@ function ViewHeader({
   onPlay: () => void;
   playDisabled?: boolean;
   onBack?: () => void;
+  /** What the ... beside Play offers (add to queue, rename, delete). */
+  actions?: Action[];
+  menuLabel?: string;
 }) {
   return (
     <header className="view-head">
@@ -45,9 +52,14 @@ function ViewHeader({
       <h2 className="view-head__title">{title}</h2>
       <div className="view-head__row">
         {meta && <p className="view-head__meta">{meta}</p>}
-        <button type="button" className="stamp-btn" onClick={onPlay} disabled={playDisabled}>
-          Play
-        </button>
+        <div className="view-head__buttons">
+          {actions && actions.length > 0 && (
+            <ActionMenu label={menuLabel ?? `More for ${title}`} actions={actions} className="head-more" />
+          )}
+          <button type="button" className="stamp-btn" onClick={onPlay} disabled={playDisabled}>
+            Play
+          </button>
+        </div>
       </div>
     </header>
   );
@@ -59,8 +71,11 @@ function songs(n: number | null) {
 
 export function LikedView({ liked }: { liked: PagedList<Track> }) {
   const { playTracks } = usePlayer();
-  const { toggleLike } = useSongActions();
+  const { toggleLike, queueList } = useSongActions();
   const uris = useMemo(() => liked.items.map((t) => t.uri), [liked.items]);
+  const actions: Action[] = [
+    { key: 'queue', label: 'Add to queue', icon: <QueueIcon />, tone: 'queue', run: () => queueList('Liked Songs', getLikedSongs) },
+  ];
   const play = useCallback((i: number) => playTracks(uris, i), [playTracks, uris]);
   const context = useMemo<RowContext>(
     () => ({ remove: { label: 'Remove from Liked Songs', run: (t) => toggleLike(t) }, removeIsUnlike: true }),
@@ -74,6 +89,8 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
         meta={songs(liked.total)}
         onPlay={() => play(0)}
         playDisabled={uris.length === 0}
+        actions={uris.length ? actions : undefined}
+        menuLabel="More for Liked Songs"
       />
       <SongList
         list={liked}
@@ -88,7 +105,7 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
 
 export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?: () => void }) {
   const { playContext } = usePlayer();
-  const { canEdit, toast, fail } = useSongActions();
+  const { canEdit, toast, fail, queueList, renamePlaylist, deletePlaylist, isOwner, inLibrary } = useSongActions();
   const fetchPage = useCallback((offset: number) => getPlaylistSongs(playlist.id, offset), [playlist.id]);
   const list = usePagedList(fetchPage, playlist.id);
   const notAllowed = isListingNotAllowed(list.errorDetail);
@@ -103,6 +120,30 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
   );
 
   const editable = canEdit(playlist);
+  const mine = isOwner(playlist);
+  const actions: Action[] = [];
+  // Spotify only shares the songs of playlists she made or collaborates on.
+  if (!notAllowed && count !== 0) {
+    actions.push({
+      key: 'queue',
+      label: 'Add to queue',
+      icon: <QueueIcon />,
+      tone: 'queue',
+      run: () => queueList(playlist.name, fetchPage),
+    });
+  }
+  if (mine) {
+    actions.push({ key: 'rename', label: 'Rename', icon: <PencilIcon />, tone: 'edit', run: () => renamePlaylist(playlist) });
+  }
+  if (mine || inLibrary(playlist)) {
+    actions.push({
+      key: 'delete',
+      label: mine ? 'Delete playlist' : 'Remove from your library',
+      icon: <TrashIcon />,
+      tone: 'remove',
+      run: () => deletePlaylist(playlist),
+    });
+  }
   const { removeWhere, insertAt } = list;
   const context = useMemo<RowContext | undefined>(
     () =>
@@ -141,6 +182,8 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
         meta={songs(count)}
         onPlay={() => playContext(playlist.uri)}
         onBack={onBack}
+        actions={actions}
+        menuLabel={`More for ${playlist.name}`}
       />
       {notAllowed ? (
         <div className="status status--note">

@@ -101,6 +101,23 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const openAlbum = useCallback((albumId: string) => go({ kind: 'album', albumId }), [go]);
   const openArtist = useCallback((artist: { id: string; name: string }) => go({ kind: 'artist', artist }), [go]);
   const onBack = history.length > 1 ? back : undefined;
+  const { updateWhere: updatePlaylists } = playlists;
+  const onPlaylistRenamed = useCallback(
+    (p: Playlist) => {
+      updatePlaylists((x) => x.id === p.id, (x) => ({ ...x, name: p.name }));
+      setHistory((h) =>
+        h.map((v) => (v.kind === 'playlist' && v.playlist.id === p.id ? { ...v, playlist: { ...v.playlist, name: p.name } } : v)),
+      );
+    },
+    [updatePlaylists],
+  );
+  const onPlaylistGone = useCallback((p: Playlist) => {
+    setHistory((h) => {
+      const left = h.filter((v) => !(v.kind === 'playlist' && v.playlist.id === p.id));
+      return left.length ? left : [{ kind: 'liked' }];
+    });
+  }, []);
+  const openFromLibrary = useCallback((p: Playlist) => select({ kind: 'playlist', playlist: p }), [select]);
 
   useEffect(() => {
     if (wide) setDrawerOpen(false);
@@ -139,6 +156,9 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       playlists={playlists}
       onOpenAlbum={openAlbum}
       onOpenArtist={openArtist}
+      onOpenPlaylist={openFromLibrary}
+      onPlaylistRenamed={onPlaylistRenamed}
+      onPlaylistGone={onPlaylistGone}
     >
     <div className="app">
       <header className="masthead">

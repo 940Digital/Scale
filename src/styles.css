@@ -720,6 +720,8 @@ button:disabled {
 .menu__item--remove .menu__icon { background: #6e1f2a; }
 .menu__item--album .menu__icon { background: #8a5a14; }
 .menu__item--artist .menu__icon { background: #574569; }
+.menu__item--shuffle .menu__icon { background: #2f5559; }
+.menu__item--edit .menu__icon { background: #5a4632; }
 
 /* Short confirmation above the player, with Undo where it makes sense. */
 .toast-dock {
@@ -1487,4 +1489,105 @@ button:disabled {
 
 .upnext__queue + .upnext__head {
   margin-top: 28px;
+}
+
+/* ---------- "..." beside Play, and on Your queue ---------- */
+
+.view-head__buttons {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.view-head__buttons .stamp-btn {
+  margin-left: 0;
+}
+
+.head-more {
+  flex: none;
+  width: 50px;
+  height: 50px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+}
+
+.head-more:hover,
+.head-more--open {
+  border-color: var(--ink);
+  background: rgba(27, 24, 21, 0.06);
+}
+
+.head-more--small {
+  width: 44px;
+  height: 44px;
+}
+
+.upnext__queue-head .upnext__queue-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.upnext__queue-head {
+  align-items: center;
+}
+
+.upnext__count {
+  font-size: 18px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.upnext__empty {
+  padding: 12px 4px 14px;
+}
+
+.upnext__idle {
+  margin-top: 18px !important;
+}
+
+/* Name and "are you sure?" sheets. */
+.ask__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ask__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.ask__field input {
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper-hi);
+  color: var(--ink);
+  font: inherit;
+  font-size: 20px;
+}
+
+.ask__body {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.ask__buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.picker__inner.ask__inner {
+  padding: 22px 22px 20px;
 }

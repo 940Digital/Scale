@@ -1,52 +1,98 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { advanceQueue, pruneQueue, splitQueue, type QueuedEntry } from './userQueue';
+import type { Track } from '../api/spotify';
+import {
+  advanceQueue,
+  appendToQueue,
+  makeEntries,
+  markSent,
+  nextUpFrom,
+  reconcileQueue,
+  shuffleQueue,
+  type QueuedEntry,
+} from './userQueue';
 
-const t = (id: string) => ({ uri: `spotify:track:${id}` });
-const e = (id: string, at = 0): QueuedEntry => ({ uri: `spotify:track:${id}`, at });
+const track = (id: string): Track => ({
+  id,
+  uri: `spotify:track:${id}`,
+  name: `Song ${id}`,
+  duration_ms: 1000,
+  artists: [{ id: 'a', name: 'Artist' }],
+  album: { id: 'al' },
+});
+const q = (...ids: string[]) => makeEntries(ids.map(track), 0);
+const uris = (x: QueuedEntry[]) => x.map((e) => e.track.uri.split(':')[2]);
 
-describe('splitQueue', () => {
-  it('puts the songs she added first and the rest under Next up', () => {
-    const { queued, upcoming } = splitQueue([t('q1'), t('q2'), t('a'), t('b')], [e('q1'), e('q2')]);
-    expect(queued.map((x) => x.uri)).toEqual(['spotify:track:q1', 'spotify:track:q2']);
-    expect(upcoming.map((x) => x.uri)).toEqual(['spotify:track:a', 'spotify:track:b']);
+describe('makeEntries', () => {
+  it('gives every entry its own id, even for the same song twice', () => {
+    const e = makeEntries([track('1'), track('1')], 5);
+    expect(e[0].id).not.toEqual(e[1].id);
   });
 
-  it('treats everything as Next up when nothing was added', () => {
-    const { queued, upcoming } = splitQueue([t('a'), t('b')], []);
-    expect(queued).toEqual([]);
-    expect(upcoming).toHaveLength(2);
-  });
-
-  it('does not count a later playlist copy of a queued song as queued', () => {
-    const { queued, upcoming } = splitQueue([t('q1'), t('a'), t('q1')], [e('q1')]);
-    expect(queued).toHaveLength(1);
-    expect(upcoming.map((x) => x.uri)).toEqual(['spotify:track:a', 'spotify:track:q1']);
-  });
-
-  it('handles the same song queued twice', () => {
-    const { queued } = splitQueue([t('q1'), t('q1'), t('a')], [e('q1'), e('q1')]);
-    expect(queued).toHaveLength(2);
+  it('keeps only what Up Next shows (no artwork sneaks in)', () => {
+    const withArt = { ...track('1'), album: { id: 'al', images: [{ url: 'art.jpg' }] } } as unknown as Track;
+    expect(JSON.stringify(makeEntries([withArt], 0))).not.toContain('art.jpg');
   });
 });
 
-describe('pruneQueue', () => {
-  it('forgets songs Spotify no longer lists', () => {
-    expect(pruneQueue([e('q1'), e('gone')], ['spotify:track:q1'], 10_000)).toEqual([e('q1')]);
+describe('shuffleQueue', () => {
+  it('keeps every song exactly once', () => {
+    const s = shuffleQueue(q('1', '2', '3', '4', '5'), () => 0.3);
+    expect(uris(s).sort()).toEqual(['1', '2', '3', '4', '5']);
   });
 
-  it('keeps a song added a moment ago even if Spotify has not listed it yet', () => {
-    expect(pruneQueue([e('new', 9_000)], [], 10_000)).toEqual([e('new', 9_000)]);
+  it('leaves the song already handed to Spotify first', () => {
+    const base = q('1', '2', '3', '4');
+    const sent = markSent(base, base[0].id, 10);
+    for (const r of [0, 0.5, 0.99]) expect(uris(shuffleQueue(sent, () => r))[0]).toBe('1');
+  });
+
+  it('does change the order', () => {
+    expect(uris(shuffleQueue(q('1', '2', '3', '4'), () => 0))).not.toEqual(['1', '2', '3', '4']);
   });
 });
 
 describe('advanceQueue', () => {
-  it('drops a queued song once it starts, and anything skipped before it', () => {
-    expect(advanceQueue([e('q1'), e('q2'), e('q3')], 'spotify:track:q2')).toEqual([e('q3')]);
+  it('removes the first queued song once it starts', () => {
+    expect(uris(advanceQueue(q('1', '2'), 'spotify:track:1'))).toEqual(['2']);
   });
 
-  it('leaves the queue alone for other songs', () => {
-    const q = [e('q1')];
-    expect(advanceQueue(q, 'spotify:track:a')).toBe(q);
+  it('ignores other songs', () => {
+    const base = q('1', '2');
+    expect(advanceQueue(base, 'spotify:track:2')).toBe(base);
+  });
+});
+
+describe('reconcileQueue', () => {
+  it('hands a song over again when Spotify lost it', () => {
+    const base = q('1', '2');
+    const sent = markSent(base, base[0].id, 0);
+    expect(reconcileQueue(sent, [], 10_000)[0].sentAt).toBeUndefined();
+  });
+
+  it('waits a few seconds before deciding', () => {
+    const base = q('1');
+    const sent = markSent(base, base[0].id, 9_000);
+    expect(reconcileQueue(sent, [], 10_000)).toBe(sent);
+  });
+});
+
+describe('nextUpFrom', () => {
+  it('hides the queued song Spotify is holding', () => {
+    const base = q('1');
+    const sent = markSent(base, base[0].id, 0);
+    expect(nextUpFrom([{ uri: 'spotify:track:1' }, { uri: 'spotify:track:x' }], sent)).toEqual([{ uri: 'spotify:track:x' }]);
+  });
+
+  it('shows Spotify\'s list as is when nothing was handed over', () => {
+    const items = [{ uri: 'spotify:track:1' }];
+    expect(nextUpFrom(items, q('1'))).toBe(items);
+  });
+});
+
+describe('appendToQueue', () => {
+  it('caps the queue at 1000 songs', () => {
+    const big = makeEntries(Array.from({ length: 999 }, (_, i) => track(String(i))), 0);
+    expect(appendToQueue(big, q('a', 'b', 'c'))).toHaveLength(1000);
   });
 });

@@ -14,6 +14,8 @@ export interface PagedList<T> {
   /** Local edits after a change on Spotify, so the list updates without reloading. */
   removeWhere: (match: (item: T) => boolean) => void;
   insertAt: (index: number, item: T) => void;
+  /** Replaces matching items in place (e.g. a renamed playlist). */
+  updateWhere: (match: (item: T) => boolean, update: (item: T) => T) => void;
 }
 
 /** Offset pagination. `key` resets the list (e.g. a new search query). Pass key = null to stay idle. */
@@ -93,5 +95,9 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
     setTotal((t) => (t == null ? t : t + 1));
   }, []);
 
-  return { items, total, loading, error, errorDetail, hasMore, loadMore, removeWhere, insertAt };
+  const updateWhere = useCallback((match: (item: T) => boolean, update: (item: T) => T) => {
+    setItems((prev) => (prev.some(match) ? prev.map((x) => (match(x) ? update(x) : x)) : prev));
+  }, []);
+
+  return { items, total, loading, error, errorDetail, hasMore, loadMore, removeWhere, insertAt, updateWhere };
 }
