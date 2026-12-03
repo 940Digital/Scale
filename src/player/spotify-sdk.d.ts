@@ -7,7 +7,7 @@ declare namespace Spotify {
     name: string;
     duration_ms: number;
     artists: { name: string; uri: string }[];
-    // album (with artwork) exists in the SDK but is deliberately left untyped: Scale never shows it.
+    // album (with artwork) exists in the SDK but is deliberately left untyped: Broskify never shows it.
   }
   interface PlaybackState {
     paused: boolean;

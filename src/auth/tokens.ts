@@ -16,7 +16,7 @@ export interface TokenResponse {
   refresh_token?: string;
 }
 
-export const TOKEN_STORAGE_KEY = 'scale.tokens';
+export const TOKEN_STORAGE_KEY = 'broskify.tokens';
 /** Refresh this long before the token actually expires. */
 export const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 

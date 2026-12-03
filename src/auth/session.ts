@@ -16,8 +16,8 @@ import {
   saveTokens,
 } from './tokens';
 
-const VERIFIER_KEY = 'scale.pkce-verifier';
-const STATE_KEY = 'scale.pkce-state';
+const VERIFIER_KEY = 'broskify.pkce-verifier';
+const STATE_KEY = 'broskify.pkce-state';
 
 /** Thrown when the user must sign in again. */
 export class SignedOutError extends Error {

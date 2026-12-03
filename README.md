@@ -1,4 +1,4 @@
-# Scale
+# Broskify
 
 A minimal, distraction-free Spotify player for one person, styled like sumi ink on smooth sand-colored paper, with a vermilion seal for accents. It never shows album art or cover images. It shows only three things:
 
@@ -22,7 +22,7 @@ Built with Vite, React and TypeScript. It is a static site with no server and no
 
 1. Go to <https://developer.spotify.com/dashboard> and log in.
 2. Click **Create app**.
-3. Fill in a name (for example "Scale") and a short description.
+3. Fill in a name (for example "Broskify") and a short description.
 4. Under **Redirect URIs**, add:
    - `http://127.0.0.1:5173/callback` (for running it on your computer)
    - `https://YOUR-VERCEL-DOMAIN/callback` (add this after you deploy, see step 5)
@@ -109,7 +109,7 @@ Sign in once; the app stays signed in after that.
 | Token parsing, expiry checks, storage, request builders | `src/auth/tokens.ts` |
 | Login redirect, callback, auto refresh, sign out | `src/auth/session.ts` |
 | Spotify Web API calls | `src/api/spotify.ts` |
-| Web Playback SDK player ("Scale") | `src/player/PlayerProvider.tsx` |
+| Web Playback SDK player ("Broskify") | `src/player/PlayerProvider.tsx` |
 | Screens | `src/App.tsx` (layout), `src/components/Sidebar.tsx`, `Views.tsx`, `Search.tsx`, `NowPlayingBar.tsx` |
 | PWA | `public/manifest.webmanifest`, `public/sw.js` |
 
@@ -117,7 +117,7 @@ Sign in once; the app stays signed in after that.
 
 **Staying signed in.** The access token is refreshed 5 minutes before it expires, on a timer and also whenever the app comes back to the foreground (phones pause timers in the background). Every API call also checks the expiry first, and a `401` triggers one forced refresh and a retry. If a refresh fails, tokens are cleared and the sign-in screen appears with "You were signed out. Please sign in again."
 
-**Playback.** The app loads `https://sdk.scdn.co/spotify-player.js` and creates a `Spotify.Player` named "Scale" whose `getOAuthToken` always hands back a fresh token. On `ready` it transfers playback to that device. Songs start with `PUT /v1/me/player/play` using `uris` (liked songs, search songs) or `context_uri` (playlists).
+**Playback.** The app loads `https://sdk.scdn.co/spotify-player.js` and creates a `Spotify.Player` named "Broskify" whose `getOAuthToken` always hands back a fresh token. On `ready` it transfers playback to that device. Songs start with `PUT /v1/me/player/play` using `uris` (liked songs, search songs) or `context_uri` (playlists).
 
 **Not Premium.** Spotify reports this through the player's `account_error` event or a `PREMIUM_REQUIRED` error from the play endpoint. Either one shows: "This player only works with Spotify Premium. This account can't play music here, but you can still listen in the regular Spotify app."
 
@@ -141,7 +141,7 @@ Sign in once; the app stays signed in after that.
 12. **Look.** Sumi ink on smooth sand-colored paper. Headings use Shippori Mincho and body text uses Zen Kaku Gothic New (bundled, so they work offline). Songs are laid out like a numbered contents page with a hairline running to each song's length. Vermilion, the red of a Japanese artist's seal, marks the song that is playing, and the play button is drawn as a carved seal. Contrast on the paper: ink 15:1, grey ink 7.3:1, vermilion 4.9:1.
 13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played).
 14. **Opening the app takes over playback.** On `ready` the app transfers playback to itself, as specified, so music playing on another device pauses when the app opens.
-15. **Player name.** The spec named the player "Simple Player"; it is now "Scale" to match the app, so that is what shows in Spotify's device list.
+15. **Player name.** The spec named the player "Simple Player"; it is now "Broskify" to match the app, so that is what shows in Spotify's device list.
 16. **Logo.** The dragon logo is kept as the original in `branding/logo-source.webp`. `npm run icons` (Python 3 with Pillow) draws it in sumi ink for the sign-in screen, the header, the home-screen icons and a faint watermark on the page. The browser-tab icon is a vermilion seal with the dragon cut out in paper colour, so it stands out among other tabs; `favicon.ico` carries 16, 32 and 48px versions, and the links use `?v=seal` so browsers drop the old cached icon.
 17. **No artwork, ever.** Album art, playlist covers and album names are never shown. The app's data types do not even include those fields, so they cannot appear by accident. The phone's lock screen also gets only the song title and artist, with no artwork.
 

@@ -1,7 +1,7 @@
 {
-  "name": "Scale",
-  "short_name": "Scale",
-  "description": "Scale: a simple, distraction-free Spotify player.",
+  "name": "Broskify",
+  "short_name": "Broskify",
+  "description": "Broskify: a simple, distraction-free Spotify player.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

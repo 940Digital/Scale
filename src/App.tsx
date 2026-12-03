@@ -109,7 +109,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         )}
         <div className="masthead__brand" aria-hidden="true">
           <img className="masthead__logo" src="/logo.png" alt="" width={480} height={405} />
-          <span className="masthead__name">Scale</span>
+          <span className="masthead__name">Broskify</span>
         </div>
       </header>
 

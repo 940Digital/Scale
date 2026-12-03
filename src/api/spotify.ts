@@ -20,7 +20,7 @@ export interface Track {
   name: string;
   duration_ms: number;
   artists: { name: string }[];
-  // Album names and artwork are deliberately not modelled: Scale never shows album art or cover images.
+  // Album names and artwork are deliberately not modelled: Broskify never shows album art or cover images.
 }
 
 export interface Playlist {
