@@ -63,7 +63,7 @@ export const TrackRow = memo(function TrackRow({
     tone: 'add',
     run: () => a.choosePlaylistFor(track),
   };
-  const queue: Action = { key: 'queue', label: 'Play next', icon: <QueueIcon />, tone: 'queue', run: () => a.queue(track) };
+  const queue: Action = { key: 'queue', label: 'Add to queue', icon: <QueueIcon />, tone: 'queue', run: () => a.queue(track) };
   const remove: Action | null = context?.remove
     ? { key: 'remove', label: context.remove.label, icon: <TrashIcon />, tone: 'remove', run: () => context.remove?.run(track, index) }
     : null;

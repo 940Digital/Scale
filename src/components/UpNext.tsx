@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getQueue, type Track } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
+import { splitQueue } from '../player/userQueue';
 import { CloseIcon } from './icons';
 import { TrackRow } from './TrackRow';
 
 /**
- * Up Next: the song playing now and the songs that follow it. A column on the right of wide
+ * Up Next: the song playing now, then her queue (songs she added, which always play first), then
+ * Next up (the rest of the playlist, album or list). A column on the right of wide
  * screens, a panel that slides in from the right on smaller ones.
  */
 export function UpNext({ open, docked, onClose }: { open: boolean; docked: boolean; onClose: () => void }) {
-  const { playback, shuffle, queueVersion, jumpTo } = usePlayer();
+  const { playback, shuffle, queueVersion, jumpTo, userQueue, syncQueue } = usePlayer();
   const track = playback?.track_window.current_track ?? null;
   const currentUri = track?.uri;
   const [items, setItems] = useState<Track[] | null>(null);
@@ -28,6 +30,7 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
       getQueue()
         .then((q) => {
           if (cancelled) return;
+          syncQueue(q.map((t) => t.uri));
           setItems(q);
           setError(false);
         })
@@ -42,6 +45,7 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
       cancelled = true;
       clearTimeout(t);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, currentUri, shuffle, queueVersion, retry]);
 
   // Opening it moves keyboard focus in; it does not steal focus when the page first loads with it open.
@@ -59,11 +63,19 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
   }, [open, docked, onClose]);
 
   const list = items ?? [];
-  const onPlay = useCallback((i: number) => {
-    const t = list[i];
-    if (t) jumpTo(t.uri, i);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, jumpTo]);
+  const { queued, upcoming } = splitQueue(list, userQueue);
+  const queuedRef = useRef(queued);
+  const upcomingRef = useRef(upcoming);
+  queuedRef.current = queued;
+  upcomingRef.current = upcoming;
+  const playQueued = useCallback((i: number) => {
+    const t = queuedRef.current[i];
+    if (t) jumpTo(t.uri, i, true);
+  }, [jumpTo]);
+  const playUpcoming = useCallback((i: number) => {
+    const t = upcomingRef.current[i];
+    if (t) jumpTo(t.uri, queuedRef.current.length + i, false);
+  }, [jumpTo]);
 
   if (docked && !open) return null;
   const hidden = !open;
@@ -94,8 +106,22 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
             <p className="upnext__by">{artists}</p>
           </section>
 
+          {queued.length > 0 && (
+            <>
+              <div className="side-head upnext__head">
+                <span>Your queue</span>
+                <span className="upnext__note">Plays first</span>
+              </div>
+              <ol className="contents upnext__list" aria-label="Your queue">
+                {queued.map((t, i) => (
+                  <TrackRow key={`q-${t.uri}-${i}`} track={t} index={i} isCurrent={false} onPlay={playQueued} />
+                ))}
+              </ol>
+            </>
+          )}
+
           <div className="side-head upnext__head">
-            <span>Next</span>
+            <span>Next up</span>
             {shuffle && <span className="upnext__badge">Shuffle is on</span>}
           </div>
 
@@ -108,13 +134,17 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
               </button>
             </div>
           )}
-          {items !== null && !error && list.length === 0 && (
-            <p className="status">Nothing else is lined up. The music stops after this song.</p>
+          {items !== null && !error && upcoming.length === 0 && (
+            <p className="status">
+              {queued.length > 0
+                ? 'Nothing else is lined up. The music stops after your queue.'
+                : 'Nothing else is lined up. The music stops after this song.'}
+            </p>
           )}
-          {list.length > 0 && (
-            <ol className="contents upnext__list">
-              {list.map((t, i) => (
-                <TrackRow key={`${t.uri}-${i}`} track={t} index={i} isCurrent={false} onPlay={onPlay} />
+          {upcoming.length > 0 && (
+            <ol className="contents upnext__list" aria-label="Next up">
+              {upcoming.map((t, i) => (
+                <TrackRow key={`n-${t.uri}-${i}`} track={t} index={i} isCurrent={false} onPlay={playUpcoming} />
               ))}
             </ol>
           )}

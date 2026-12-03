@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { PLAYER_NAME } from '../config';
 import { session, SignedOutError } from '../auth/session';
 import { addToQueue, ApiError, setShuffle, startPlayback, transferPlayback, type PlayBody } from '../api/spotify';
+import { advanceQueue, pruneQueue, readQueue, saveQueue, type QueuedEntry } from './userQueue';
 
 export const MESSAGES = {
   premium:
@@ -37,8 +38,15 @@ interface PlayerContextValue {
   toggleShuffle: () => void;
   /** Goes up by one whenever the songs coming up change (a song queued, shuffle switched). */
   queueVersion: number;
-  /** Plays a song from Up Next. `ahead` is its place in that list, 0 for the very next song. */
-  jumpTo: (uri: string, ahead: number) => void;
+  /** Songs she added to the queue that have not played yet, oldest first. They play before Next up. */
+  userQueue: QueuedEntry[];
+  /** Up Next passes Spotify's latest list here so songs that left the queue are forgotten. */
+  syncQueue: (apiUris: string[]) => void;
+  /**
+   * Plays a song from Up Next. `ahead` is its place in the whole list (0 for the very next song);
+   * `queued` says it is one she added, which is always reached by skipping forward.
+   */
+  jumpTo: (uri: string, ahead: number, queued: boolean) => void;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -104,6 +112,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const premiumBlocked = useRef(false);
   const [queueVersion, setQueueVersion] = useState(0);
   const bumpQueue = useCallback(() => setQueueVersion((v) => v + 1), []);
+  const [userQueue, setUserQueue] = useState<QueuedEntry[]>(readQueue);
+  useEffect(() => saveQueue(userQueue), [userQueue]);
   /** The song list last started with playTracks, so Up Next can jump within it. */
   const lastUris = useRef<string[]>([]);
   const keepAlive = useRef<HTMLAudioElement | null>(null);
@@ -211,6 +221,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [showError, startKeepAlive],
   );
 
+  const skipForward = useCallback((ahead: number) => {
+    void (async () => {
+      for (let i = 0; i <= ahead; i += 1) await playerRef.current?.nextTrack().catch(() => {});
+    })();
+  }, []);
+
   const value = useMemo<PlayerContextValue>(
     () => ({
       status,
@@ -236,7 +252,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setReceivedAt(Date.now());
         playerRef.current?.seek(ms).catch(() => {});
       },
-      queue: (uri) => addToQueue(uri, deviceRef.current).then(bumpQueue),
+      queue: (uri) =>
+        addToQueue(uri, deviceRef.current).then(() => {
+          setUserQueue((q) => [...q, { uri, at: Date.now() }]);
+          bumpQueue();
+        }),
+      userQueue,
+      syncQueue: (apiUris) =>
+        setUserQueue((q) => {
+          const next = pruneQueue(q, apiUris, Date.now());
+          return next.length === q.length ? q : next;
+        }),
       shuffle: !!playback?.shuffle,
       toggleShuffle: () => {
         if (!playback) return;
@@ -251,23 +277,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           });
       },
       queueVersion,
-      jumpTo: (uri, ahead) => {
+      jumpTo: (uri, ahead, queued) => {
         const ctx = playback?.context?.uri ?? '';
         const inList = lastUris.current.indexOf(uri);
-        if (!ctx && inList >= 0) {
+        if (queued) {
+          skipForward(ahead);
+        } else if (!ctx && inList >= 0) {
           const w = queueWindow(lastUris.current, inList);
           play({ uris: w.uris, offset: { position: w.position } });
         } else if (/^spotify:(playlist|album):/.test(ctx)) {
           play({ context_uri: ctx, offset: { uri } });
         } else {
-          // Anything else (an artist mix, a song added with Play next): skip forward to it.
-          void (async () => {
-            for (let i = 0; i <= ahead; i += 1) await playerRef.current?.nextTrack().catch(() => {});
-          })();
+          // Anything else (an artist mix): skip forward to it.
+          skipForward(ahead);
         }
       },
     }),
-    [status, playback, receivedAt, notice, play, showError, startKeepAlive, bumpQueue, queueVersion],
+    [status, playback, receivedAt, notice, play, showError, startKeepAlive, bumpQueue, queueVersion, userQueue, skipForward],
   );
 
   // The loop lives in the page while signed in, and is removed on sign-out.
@@ -378,6 +404,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Title and artist only: no album name and no artwork, ever.
   const currentTrack = playback?.track_window.current_track;
   const currentUri = currentTrack?.uri;
+
+  // A queued song starting means it (and any queued song skipped on the way) has left the queue.
+  useEffect(() => {
+    if (currentUri) setUserQueue((q) => advanceQueue(q, currentUri));
+  }, [currentUri]);
   const paused = playback ? playback.paused : true;
   useEffect(() => {
     const el = keepAlive.current;

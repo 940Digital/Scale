@@ -168,7 +168,7 @@ export function SongActionsProvider({
   const queue = useCallback(
     (track: Track) => {
       queueSong(track.uri)
-        .then(() => toast(`"${track.name}" will play next.`))
+        .then(() => toast(`Added "${track.name}" to your queue.`))
         .catch((err) => {
           if (err instanceof ApiError && err.status === 404) toast(MSG.noPlayer);
           else fail(err);

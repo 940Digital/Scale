@@ -1420,6 +1420,14 @@ button:disabled {
   margin-right: 4px;
 }
 
+.upnext__note {
+  font-family: var(--sans);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink-2);
+}
+
 .upnext__badge {
   font-family: var(--sans);
   font-size: 18px;
