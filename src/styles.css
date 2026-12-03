@@ -598,7 +598,39 @@ button:disabled {
 
 /* Desktop: a "..." button appears when the pointer is over the song. */
 .entry-wrap--menu .entry {
-  padding-right: 56px;
+  padding-right: 104px;
+}
+
+/* Desktop heart: one click adds the song to Liked Songs or takes it out. */
+.entry__like {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 50px;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.entry__like--on {
+  color: var(--shu);
+}
+
+.entry-wrap--menu:hover .entry__like,
+.entry-wrap--menu:focus-within .entry__like {
+  opacity: 1;
+}
+
+.entry__like:hover {
+  background: var(--sand);
 }
 
 .entry__more {

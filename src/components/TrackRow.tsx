@@ -51,7 +51,7 @@ export const TrackRow = memo(function TrackRow({
 
   const like: Action = {
     key: 'like',
-    label: liked ? 'Remove from Liked Songs' : 'Like',
+    label: liked ? 'Remove from Liked Songs' : 'Add to Liked Songs',
     icon: liked ? <LikedFilledIcon /> : <LikedIcon />,
     tone: 'like',
     run: () => a.toggleLike(track),
@@ -94,7 +94,12 @@ export const TrackRow = memo(function TrackRow({
   const swipe = useSwipe(!a.finePointer, startActions.length, endActions.length, a.claimSwipe, () => a.checkLiked(track.uri));
 
   return (
-    <li ref={swipe.wrapRef} className={`entry-wrap${a.finePointer ? ' entry-wrap--menu' : ''}`}>
+    <li
+      ref={swipe.wrapRef}
+      className={`entry-wrap${a.finePointer ? ' entry-wrap--menu' : ''}`}
+      onPointerEnter={a.finePointer ? () => a.checkLiked(track.uri) : undefined}
+      onFocus={a.finePointer ? () => a.checkLiked(track.uri) : undefined}
+    >
       {!a.finePointer && (
         <>
           <SwipeTray side="start" actions={startActions} onDone={swipe.close} hidden={swipe.open !== 'start'} />
@@ -127,6 +132,18 @@ export const TrackRow = memo(function TrackRow({
           <span className="entry__by">{isCurrent ? <><b>Now playing</b> · {artists}</> : artists}</span>
         </span>
       </button>
+      {a.finePointer && (
+        <button
+          type="button"
+          className={`entry__like${liked ? ' entry__like--on' : ''}`}
+          aria-label={liked ? `Remove ${track.name} from Liked Songs` : `Add ${track.name} to Liked Songs`}
+          aria-pressed={!!liked}
+          title={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+          onClick={() => a.toggleLike(track)}
+        >
+          {liked ? <LikedFilledIcon size={22} /> : <LikedIcon size={22} />}
+        </button>
+      )}
       {a.finePointer && (
         <SongMenu label={`More for ${track.name}`} actions={menuActions} onOpen={() => a.checkLiked(track.uri)} />
       )}
