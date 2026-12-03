@@ -2,6 +2,7 @@
 
 import { API_BASE } from '../config';
 import { session } from '../auth/session';
+import { rememberTracks } from '../player/explicit';
 
 export class ApiError extends Error {
   constructor(
@@ -20,6 +21,8 @@ export interface Track {
   name: string;
   duration_ms: number;
   artists: { id?: string; name: string }[];
+  /** Spotify's explicit-lyrics flag. Explicit songs are shown but never played. */
+  explicit?: boolean;
   /** Only the id, for "Go to album". The album's artwork is deliberately not modelled: Broskify never shows it. */
   album?: { id: string };
 }
@@ -101,9 +104,15 @@ function notNull<T>(x: T | null | undefined): x is T {
   return x != null;
 }
 
+/** Notes which songs on a page are explicit, so the player can refuse them. */
+function remembered(page: Page<Track>): Page<Track> {
+  rememberTracks(page.items);
+  return page;
+}
+
 export async function getLikedSongs(offset: number, limit = 50): Promise<Page<Track>> {
   const page = await request<Page<{ track: Track | null }>>(`/me/tracks?limit=${limit}&offset=${offset}`);
-  return { ...page, items: page.items.map((i) => i.track).filter(notNull) };
+  return remembered({ ...page, items: page.items.map((i) => i.track).filter(notNull) });
 }
 
 export async function getMyPlaylists(offset: number, limit = 50): Promise<Page<Playlist>> {
@@ -130,7 +139,7 @@ export async function getPlaylistSongs(playlistId: string, offset: number, limit
   const items = page.items
     .map((e) => (e && !e.is_local ? (e.item ?? e.track ?? null) : null))
     .filter((t): t is Track & { type?: string } => !!t && (t.type === undefined || t.type === 'track') && !!t.uri);
-  return { ...page, items };
+  return remembered({ ...page, items });
 }
 
 /** True when Spotify refuses to list a playlist's songs (it is someone else's playlist). */
@@ -145,7 +154,7 @@ export async function searchTracks(q: string, offset: number): Promise<Page<Trac
   const res = await request<{ tracks: Page<Track | null> }>(
     `/search?type=track&market=from_token&limit=${SEARCH_PAGE_SIZE}&offset=${offset}&q=${encodeURIComponent(q)}`,
   );
-  return { ...res.tracks, items: res.tracks.items.filter(notNull) };
+  return remembered({ ...res.tracks, items: res.tracks.items.filter(notNull) });
 }
 
 export async function searchPlaylists(q: string, offset: number): Promise<Page<Playlist>> {
@@ -155,9 +164,10 @@ export async function searchPlaylists(q: string, offset: number): Promise<Page<P
   return { ...res.playlists, items: res.playlists.items.filter(notNull) };
 }
 
-export type PlayBody =
+export type PlayBody = (
   | { uris: string[]; offset?: { position: number } }
-  | { context_uri: string; offset?: { position: number } | { uri: string } };
+  | { context_uri: string; offset?: { position: number } | { uri: string } }
+) & { position_ms?: number };
 
 export function startPlayback(deviceId: string, body: PlayBody): Promise<null> {
   return request<null>(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
@@ -166,11 +176,78 @@ export function startPlayback(deviceId: string, body: PlayBody): Promise<null> {
   });
 }
 
-export function transferPlayback(deviceId: string): Promise<null> {
+/** Moves the music to another device (a phone, the Spotify app, this browser). */
+export function transferPlayback(deviceId: string, play = false): Promise<null> {
   return request<null>('/me/player', {
     method: 'PUT',
-    body: JSON.stringify({ device_ids: [deviceId], play: false }),
+    body: JSON.stringify({ device_ids: [deviceId], play }),
   });
+}
+
+// ---------- Devices and remote control ----------
+
+export interface Device {
+  id: string | null;
+  name: string;
+  /** "Computer", "Smartphone", "Speaker", "TV" and so on. */
+  type: string;
+  is_active: boolean;
+  /** Spotify won't take commands for this device (some TVs and cars). */
+  is_restricted: boolean;
+}
+
+export async function getDevices(): Promise<Device[]> {
+  const res = await request<{ devices?: Device[] } | null>('/me/player/devices');
+  return res?.devices ?? [];
+}
+
+/** What Spotify is playing, on any device. Null when nothing is. */
+export interface RemoteState {
+  device: Device;
+  is_playing: boolean;
+  progress_ms: number | null;
+  shuffle_state: boolean;
+  repeat_state: 'off' | 'context' | 'track';
+  context: { uri: string } | null;
+  item: (Track & { type?: string }) | null;
+}
+
+export async function getPlayerState(): Promise<RemoteState | null> {
+  const res = await request<RemoteState | null>('/me/player?market=from_token');
+  if (res?.item && (res.item.type ?? 'track') === 'track') rememberTracks([res.item]);
+  return res && res.device ? res : null;
+}
+
+const dev = (deviceId: string | null, first = true) =>
+  deviceId ? `${first ? '?' : '&'}device_id=${encodeURIComponent(deviceId)}` : '';
+
+export function resumePlayback(deviceId: string | null): Promise<void> {
+  return request<null>(`/me/player/play${dev(deviceId)}`, { method: 'PUT' }).then(() => {});
+}
+
+export function pausePlayback(deviceId: string | null): Promise<void> {
+  return request<null>(`/me/player/pause${dev(deviceId)}`, { method: 'PUT' }).then(() => {});
+}
+
+export function skipNext(deviceId: string | null): Promise<void> {
+  return request<null>(`/me/player/next${dev(deviceId)}`, { method: 'POST' }).then(() => {});
+}
+
+export function skipPrevious(deviceId: string | null): Promise<void> {
+  return request<null>(`/me/player/previous${dev(deviceId)}`, { method: 'POST' }).then(() => {});
+}
+
+export function seekTo(ms: number, deviceId: string | null): Promise<void> {
+  return request<null>(`/me/player/seek?position_ms=${Math.max(0, Math.round(ms))}${dev(deviceId, false)}`, {
+    method: 'PUT',
+  }).then(() => {});
+}
+
+export type RepeatMode = 'off' | 'context' | 'track';
+
+/** Loop: off, the whole playlist (context), or one song (track). */
+export function setRepeat(mode: RepeatMode, deviceId: string | null): Promise<void> {
+  return request<null>(`/me/player/repeat?state=${mode}${dev(deviceId, false)}`, { method: 'PUT' }).then(() => {});
 }
 
 export function playlistSongCount(p: Playlist): number | null {
@@ -200,7 +277,9 @@ export function setShuffle(on: boolean, deviceId: string | null): Promise<void> 
  */
 export async function getQueue(): Promise<Track[]> {
   const res = await request<{ queue?: ((Track & { type?: string }) | null)[] } | null>('/me/player/queue');
-  return (res?.queue ?? []).filter((t): t is Track & { type?: string } => !!t && (t.type ?? 'track') === 'track' && !!t.uri);
+  const songs = (res?.queue ?? []).filter((t): t is Track & { type?: string } => !!t && (t.type ?? 'track') === 'track' && !!t.uri);
+  rememberTracks(songs);
+  return songs;
 }
 
 /** Liked Songs. Since Feb 2026 these take Spotify URIs in the query string (max 40). */
@@ -241,7 +320,7 @@ export async function getAlbumSongs(id: string, offset: number): Promise<Page<Tr
     `/albums/${encodeURIComponent(id)}/tracks?limit=50&offset=${offset}&market=from_token`,
   );
   // Album songs come without an album reference; add it so every row can still offer "Go to album".
-  return { ...page, items: page.items.filter(notNull).map((t) => ({ ...t, album: { id } })) };
+  return remembered({ ...page, items: page.items.filter(notNull).map((t) => ({ ...t, album: { id } })) });
 }
 
 export function getArtist(id: string): Promise<ArtistInfo> {

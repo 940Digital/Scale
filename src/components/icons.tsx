@@ -57,3 +57,67 @@ export const ShuffleIcon = ({ size = 24 }: P) => (
 );
 export const PencilIcon = ({ size = 24 }: P) =>
   svg(size, <path d="M16.3 3.3a2.4 2.4 0 0 1 3.4 0l1 1a2.4 2.4 0 0 1 0 3.4L9.4 19a1 1 0 0 1-.46.26l-4.7 1.2a1 1 0 0 1-1.21-1.21l1.2-4.7A1 1 0 0 1 4.5 14.1L16.3 3.3zm2 1.4a.4.4 0 0 0-.56 0L6.2 15.5l-.66 2.62 2.62-.67L19.3 6.3a.4.4 0 0 0 0-.57l-1-1z" />);
+const strokeSvg = (size: number, children: React.ReactNode) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {children}
+  </svg>
+);
+export const RepeatIcon = ({ size = 24 }: P) =>
+  strokeSvg(
+    size,
+    <>
+      <path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19" />
+      <path d="M16 3l3 3-3 3" />
+      <path d="M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5" />
+      <path d="M8 21l-3-3 3-3" />
+    </>,
+  );
+/** Loop one song: the loop with a small "1" in the middle. */
+export const RepeatOneIcon = ({ size = 24 }: P) =>
+  strokeSvg(
+    size,
+    <>
+      <path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19" />
+      <path d="M16 3l3 3-3 3" />
+      <path d="M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5" />
+      <path d="M8 21l-3-3 3-3" />
+      <path d="M10.4 10.2l2-1.5v6.6" strokeWidth={2.2} />
+    </>,
+  );
+export const ComputerIcon = ({ size = 24 }: P) =>
+  strokeSvg(
+    size,
+    <>
+      <rect x="4" y="5" width="16" height="11" rx="1.5" />
+      <path d="M2 19h20" />
+    </>,
+  );
+export const PhoneIcon = ({ size = 24 }: P) =>
+  strokeSvg(
+    size,
+    <>
+      <rect x="7" y="2.5" width="10" height="19" rx="2" />
+      <path d="M11 18h2" />
+    </>,
+  );
+export const SpeakerIcon = ({ size = 24 }: P) =>
+  strokeSvg(
+    size,
+    <>
+      <rect x="6" y="2.5" width="12" height="19" rx="2" />
+      <circle cx="12" cy="14" r="3.2" />
+      <path d="M12 6.5h.01" />
+    </>,
+  );
+export const CheckIcon = ({ size = 24 }: P) => strokeSvg(size, <path d="M5 12.5l4.5 4.5L19 7.5" />);

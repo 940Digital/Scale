@@ -15,6 +15,8 @@ declare namespace Spotify {
     duration: number;
     timestamp: number;
     shuffle: boolean;
+    /** 0 = no loop, 1 = loop the playlist, 2 = loop this song. */
+    repeat_mode: 0 | 1 | 2;
     context: { uri: string | null };
     disallows: Partial<Record<'pausing' | 'resuming' | 'skipping_prev' | 'skipping_next' | 'seeking', boolean>>;
     track_window: { current_track: SdkTrack | null; previous_tracks: SdkTrack[]; next_tracks: SdkTrack[] };
@@ -45,6 +47,7 @@ declare namespace Spotify {
     previousTrack(): Promise<void>;
     seek(positionMs: number): Promise<void>;
     activateElement(): Promise<void>;
+    setVolume(volume: number): Promise<void>;
   }
 }
 

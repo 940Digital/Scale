@@ -530,6 +530,38 @@ button:disabled {
   transform: translateY(-3px);
 }
 
+/* Explicit songs: still listed, faded, with an ink-outlined label. They can't be played. */
+.explicit-tag {
+  flex: none;
+  align-self: center;
+  padding: 0 6px;
+  border: 1px solid var(--ink-2);
+  border-radius: 3px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+}
+
+.entry--explicit {
+  cursor: not-allowed;
+}
+
+.entry--explicit .entry__title,
+.entry--explicit .entry__num,
+.entry--explicit .entry__time {
+  color: var(--ink-2);
+}
+
+.entry--explicit .entry__title {
+  font-weight: 400;
+}
+
+.entry--explicit:active {
+  background: transparent;
+}
+
 /* ---------- Song actions ---------- */
 
 .entry-wrap {
@@ -1135,7 +1167,7 @@ button:disabled {
   position: relative;
 }
 
-.ctrl--on {
+.ctrl.ctrl--on {
   color: var(--shu);
 }
 
@@ -1272,6 +1304,162 @@ button:disabled {
   }
   .sheet__progress {
     grid-area: progress;
+  }
+}
+
+/* "Listening on": where the music plays. Vermilion when it plays on another device. */
+.sheet__device {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 4px;
+}
+
+.device-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px 14px 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  text-align: left;
+}
+
+.device-btn:hover,
+.device-btn--open {
+  background: var(--sand);
+}
+
+.device-btn svg {
+  flex: none;
+}
+
+.device-btn__text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.device-btn__kicker {
+  flex: none;
+  font-size: 15px;
+}
+
+.device-btn__name {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.device-btn--away {
+  border-color: rgba(179, 53, 29, 0.35);
+  background: rgba(179, 53, 29, 0.07);
+  color: var(--shu-deep);
+}
+
+.device-btn--away:hover,
+.device-btn--away.device-btn--open {
+  background: rgba(179, 53, 29, 0.13);
+}
+
+.device-menu {
+  width: 340px;
+}
+
+.device-menu__title {
+  padding: 8px 12px 6px;
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.device-menu__hint {
+  padding: 8px 12px 6px;
+  font-size: 15px;
+  color: var(--ink-2);
+  white-space: normal;
+}
+
+.device-item {
+  min-height: 56px;
+  white-space: normal;
+}
+
+.device-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.device-item:disabled:hover {
+  background: transparent;
+}
+
+.device-item__icon {
+  flex: none;
+  background: var(--ink-2);
+}
+
+.device-item--on .device-item__icon {
+  background: var(--shu);
+}
+
+.device-item__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.device-item__name {
+  font-size: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-item__note {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.device-item--on .device-item__note {
+  color: var(--shu-deep);
+  font-weight: 700;
+}
+
+.device-item__check {
+  flex: none;
+  color: var(--shu);
+  display: grid;
+}
+
+/* Six buttons have to fit a small phone. */
+@media (max-width: 400px) {
+  .ctrl {
+    width: 48px;
+    height: 52px;
+  }
+}
+
+@media (min-width: 720px) {
+  .sheet__inner {
+    grid-template-areas:
+      'text controls device'
+      'progress progress progress';
+  }
+  .sheet__device {
+    grid-area: device;
+    justify-content: flex-end;
+    padding-bottom: 0;
+    min-width: 0;
   }
 }
 

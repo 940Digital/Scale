@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { usePlayer } from '../player/PlayerProvider';
-import { NextIcon, PauseIcon, PlayIcon, PrevIcon, QueueIcon, ShuffleIcon } from './icons';
+import { DevicePicker } from './DevicePicker';
+import { NextIcon, PauseIcon, PlayIcon, PrevIcon, QueueIcon, RepeatIcon, RepeatOneIcon, ShuffleIcon } from './icons';
 import { formatTime } from './time';
 
 export { formatTime };
 
 /** The Now Playing sheet: song and artist (never artwork), an ink progress line, and the controls. */
 export function NowPlayingBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; onToggleQueue: () => void }) {
-  const { playback, receivedAt, status, togglePlay, next, previous, seek, shuffle, toggleShuffle } = usePlayer();
+  const { playback, receivedAt, status, togglePlay, next, previous, seek, shuffle, toggleShuffle, repeat, cycleRepeat } =
+    usePlayer();
   const track = playback?.track_window.current_track ?? null;
   const paused = playback?.paused ?? true;
   const duration = playback?.duration ?? 0;
@@ -104,6 +106,16 @@ export function NowPlayingBar({ queueOpen, onToggleQueue }: { queueOpen: boolean
             <NextIcon />
           </button>
           <button
+            type="button"
+            className={`ctrl ctrl--toggle${repeat !== 'off' ? ' ctrl--on' : ''}`}
+            onClick={cycleRepeat}
+            disabled={disabled}
+            aria-label={repeat === 'track' ? 'Loop: this song' : repeat === 'context' ? 'Loop: whole playlist' : 'Loop: off'}
+            title={repeat === 'track' ? 'Looping this song' : repeat === 'context' ? 'Looping the playlist' : 'Loop is off'}
+          >
+            {repeat === 'track' ? <RepeatOneIcon /> : <RepeatIcon />}
+          </button>
+          <button
             id="upnext-toggle"
             type="button"
             className={`ctrl ctrl--toggle${queueOpen ? ' ctrl--on' : ''}`}
@@ -115,6 +127,10 @@ export function NowPlayingBar({ queueOpen, onToggleQueue }: { queueOpen: boolean
           >
             <QueueIcon />
           </button>
+        </div>
+
+        <div className="sheet__device">
+          <DevicePicker />
         </div>
       </div>
     </footer>

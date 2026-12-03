@@ -1,7 +1,26 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PLAYER_NAME } from '../config';
 import { session, SignedOutError } from '../auth/session';
-import { addToQueue, ApiError, getQueue, setShuffle, startPlayback, transferPlayback, type PlayBody, type Track } from '../api/spotify';
+import {
+  addToQueue,
+  ApiError,
+  getPlayerState,
+  getQueue,
+  pausePlayback,
+  resumePlayback,
+  seekTo,
+  setRepeat,
+  setShuffle,
+  skipNext,
+  skipPrevious,
+  startPlayback,
+  transferPlayback,
+  type Device,
+  type PlayBody,
+  type RemoteState,
+  type RepeatMode,
+  type Track,
+} from '../api/spotify';
 import {
   advanceQueue,
   appendToQueue,
@@ -13,6 +32,7 @@ import {
   shuffleQueue,
   type QueuedEntry,
 } from './userQueue';
+import { explicitStatus, isExplicit, withoutExplicit } from './explicit';
 
 export const MESSAGES = {
   premium:
@@ -24,10 +44,26 @@ export const MESSAGES = {
   songFailed: "Spotify couldn't play that song. Please pick another one.",
   tapPlay: 'Tap the play button to start the music.',
   shuffleFailed: "Shuffle didn't change. Please try again.",
+  repeatFailed: "Loop didn't change. Please try again.",
+  explicit: "Songs marked Explicit can't be played here.",
+  skippedExplicit: 'Skipped a song marked Explicit.',
+  gone: "That device stopped answering, so the music will play here. Tap a song to start.",
+  tooManyExplicit: 'Paused: the next songs are all marked Explicit. Pick something else to play.',
+  restricted: "Spotify doesn't let other apps control that device. Use its own buttons, or pick another device.",
+  switchFailed: "The music didn't move to that device. Make sure Spotify is open on it and try again.",
 };
 
 export type Notice = { kind: 'error' | 'info'; text: string };
 export type PlayerStatus = 'loading' | 'ready' | 'error';
+
+/** Where the music is coming out. */
+export interface ListeningOn {
+  id: string | null;
+  name: string;
+  type: string;
+  /** This browser tab (Broskify's own player). */
+  isThis: boolean;
+}
 
 interface PlayerContextValue {
   status: PlayerStatus;
@@ -42,12 +78,15 @@ interface PlayerContextValue {
   next: () => void;
   previous: () => void;
   seek: (ms: number) => void;
-  /** Adds songs to the end of her queue. */
+  /** Adds songs to the end of her queue. Explicit songs are left out. */
   queueSongs: (tracks: Track[]) => void;
   /** Shuffles her queue (not the playlist). */
   shuffleQueue: () => void;
   shuffle: boolean;
   toggleShuffle: () => void;
+  /** Loop: off, the whole playlist or album, or the one song. */
+  repeat: RepeatMode;
+  cycleRepeat: () => void;
   /** Goes up by one whenever the songs coming up change (a song queued, shuffle switched). */
   queueVersion: number;
   /** Her queue, in play order. It plays before Next up. */
@@ -58,10 +97,25 @@ interface PlayerContextValue {
   playQueued: (index: number) => void;
   /** Plays a song from Next up. `ahead` is how many songs Spotify has before it (0 for the very next). */
   jumpTo: (uri: string, ahead: number) => void;
+  /** The device the music plays on, or null when nothing is playing anywhere. */
+  listeningOn: ListeningOn | null;
+  /** This browser's own player id, once it is ready. */
+  thisDeviceId: string | null;
+  /** Moves the music to another device, or back to this browser. */
+  switchDevice: (device: Device) => void;
 }
 
 /** Hand the next queued song to Spotify this long before the current song ends. */
 const FEED_BEFORE_END_MS = 15000;
+const PLAYER_VOLUME = 0.8;
+/** How often to ask Spotify what another device is playing. */
+const POLL_MS = 3000;
+const POLL_HIDDEN_MS = 15000;
+const DEVICE_KEY = 'broskify.device';
+/** This tab's player id, kept across a reload so the old (now gone) player isn't mistaken for another device. */
+const OWN_DEVICE_KEY = 'broskify.ownDevice';
+
+const REPEAT_MODES: RepeatMode[] = ['off', 'context', 'track'];
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
@@ -73,11 +127,15 @@ let sdkPromise: Promise<void> | null = null;
  * makes this page the one the phone or computer treats as "playing", so those buttons come to the
  * handlers below. The clip is 20 s long because browsers ignore short clips for media controls, and it
  * sits in the page because Safari only counts audio that is part of the page.
+ *
+ * When the music plays on another device (the Spotify app, a phone) the loop is unloaded completely,
+ * so the headphone buttons go to that app instead of to this page.
  */
+const KEEPALIVE_SRC = '/keepalive.wav';
 function createKeepAlive(): HTMLAudioElement | null {
   if (typeof document === 'undefined') return null;
   const a = document.createElement('audio');
-  a.src = '/keepalive.wav';
+  a.src = KEEPALIVE_SRC;
   a.loop = true;
   a.preload = 'auto';
   a.setAttribute('playsinline', '');
@@ -116,14 +174,85 @@ export function queueWindow(uris: string[], index: number, before = 50, total = 
   return { uris: uris.slice(start, start + total), position: index - start };
 }
 
+/** Spotify's "what's playing" answer, in the same shape the in-browser player reports. Never artwork. */
+export function fromRemote(s: RemoteState): Spotify.PlaybackState {
+  const item = s.item;
+  return {
+    paused: !s.is_playing,
+    position: s.progress_ms ?? 0,
+    duration: item?.duration_ms ?? 0,
+    timestamp: Date.now(),
+    shuffle: !!s.shuffle_state,
+    repeat_mode: s.repeat_state === 'track' ? 2 : s.repeat_state === 'context' ? 1 : 0,
+    context: { uri: s.context?.uri ?? null },
+    disallows: {},
+    track_window: {
+      current_track: item
+        ? {
+            id: item.id,
+            uri: item.uri,
+            name: item.name,
+            duration_ms: item.duration_ms,
+            artists: item.artists.map((a) => ({ name: a.name, uri: a.id ? `spotify:artist:${a.id}` : '' })),
+          }
+        : null,
+      previous_tracks: [],
+      next_tracks: [],
+    },
+  };
+}
+
+function readOwnId(): string | null {
+  try {
+    return sessionStorage.getItem(OWN_DEVICE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function readDevicePref(): string | null {
+  try {
+    return localStorage.getItem(DEVICE_KEY);
+  } catch {
+    return null;
+  }
+}
+function saveDevicePref(name: string | null) {
+  try {
+    if (name) localStorage.setItem(DEVICE_KEY, name);
+    else localStorage.removeItem(DEVICE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+type Remote = { state: Spotify.PlaybackState; device: Device; at: number };
+
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const playerRef = useRef<Spotify.Player | null>(null);
   const deviceRef = useRef<string | null>(null);
+  const [thisDeviceId, setThisDeviceId] = useState<string | null>(null);
   const [status, setStatus] = useState<PlayerStatus>('loading');
-  const [playback, setPlayback] = useState<Spotify.PlaybackState | null>(null);
-  const [receivedAt, setReceivedAt] = useState(0);
+  // What this browser's own player reports. Spotify only sends it while this browser is the device playing.
+  const [local, setLocal] = useState<{ state: Spotify.PlaybackState; at: number } | null>(null);
+  // What another device (the Spotify app, a phone) is playing, checked every few seconds.
+  const [remote, setRemoteState] = useState<Remote | null>(null);
+  // The last song this browser played, kept (paused) after Spotify lets the player go idle.
+  const [last, setLast] = useState<Spotify.PlaybackState | null>(null);
+  const localRef = useRef(local);
+  localRef.current = local;
+  const remoteRef = useRef(remote);
+  remoteRef.current = remote;
+  const lastRef = useRef(last);
+  lastRef.current = last;
+  const setRemote = useCallback((r: Remote | null) => {
+    remoteRef.current = r;
+    setRemoteState(r);
+  }, []);
+
   const [notice, setNotice] = useState<Notice | null>(null);
   const premiumBlocked = useRef(false);
+  const previousOwnId = useRef(readOwnId());
   const [queueVersion, setQueueVersion] = useState(0);
   const bumpQueue = useCallback(() => setQueueVersion((v) => v + 1), []);
   const [userQueue, setUserQueueState] = useState<QueuedEntry[]>(readQueue);
@@ -138,19 +267,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => saveQueue(userQueue), [userQueue]);
   const feeding = useRef<Promise<void> | null>(null);
 
+  /** The device commands go to: this browser while it plays, else the device that is playing. */
+  const targetId = useCallback((): string | null => {
+    if (localRef.current) return deviceRef.current;
+    return remoteRef.current?.device.id ?? deviceRef.current;
+  }, []);
+
   /** Hands the first queued song to Spotify, once. Resolves when Spotify has it (or refused). */
   const feedHead = useCallback((): Promise<void> => {
     if (feeding.current) return feeding.current;
+    // An explicit song never goes to Spotify: drop it from the front of her queue.
+    if (queueRef.current.length && isExplicit(queueRef.current[0].track)) {
+      setUserQueue((q) => {
+        let i = 0;
+        while (i < q.length && q[i].sentAt == null && isExplicit(q[i].track)) i += 1;
+        return i ? q.slice(i) : q;
+      });
+    }
     const head = queueRef.current[0];
     if (!head || head.sentAt != null) return Promise.resolve();
-    feeding.current = addToQueue(head.track.uri, deviceRef.current)
+    feeding.current = addToQueue(head.track.uri, targetId())
       .then(() => setUserQueue((q) => markSent(q, head.id, Date.now())))
       .catch(() => {})
       .finally(() => {
         feeding.current = null;
       });
     return feeding.current;
-  }, [setUserQueue]);
+  }, [setUserQueue, targetId]);
   /** The song list last started with playTracks, so Up Next can jump within it. */
   const lastUris = useRef<string[]>([]);
   const keepAlive = useRef<HTMLAudioElement | null>(null);
@@ -159,10 +302,41 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /** Must also run inside taps: phones only let audio start from a user action. */
   const startKeepAlive = useCallback(() => {
-    keepAlive.current?.play().catch(() => {});
+    const el = keepAlive.current;
+    if (!el) return;
+    if (!el.getAttribute('src')) el.src = KEEPALIVE_SRC;
+    el.play().catch(() => {});
   }, []);
 
   const showError = useCallback((text: string) => setNotice({ kind: 'error', text }), []);
+  const handleError = useCallback(
+    (err: unknown, fallback = MESSAGES.playFailed) => {
+      if (err instanceof SignedOutError) return;
+      if (err instanceof ApiError && err.reason === 'PREMIUM_REQUIRED') {
+        premiumBlocked.current = true;
+        return showError(MESSAGES.premium);
+      }
+      showError(fallback);
+    },
+    [showError],
+  );
+
+  // Asks Spotify what is playing on other devices. Runs every few seconds while this browser isn't playing.
+  const pollRef = useRef<() => void>(() => {});
+  const applyRemote = useCallback(
+    (s: RemoteState | null) => {
+      // This browser is the one playing: its own player reports that, not this.
+      if (!s || !s.device.id || s.device.id === deviceRef.current || localRef.current) return setRemote(null);
+      // This tab's player from before a reload: it is gone, and the new one takes over once ready.
+      if (s.device.id === previousOwnId.current) return setRemote(null);
+      setRemote({ state: fromRemote(s), device: s.device, at: Date.now() });
+    },
+    [setRemote],
+  );
+  /** Checks again shortly, after a command, so the screen catches up quickly. */
+  const refreshSoon = useCallback((ms = 600) => {
+    setTimeout(() => pollRef.current(), ms);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -173,7 +347,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (cancelled || !window.Spotify) return;
         player = new window.Spotify.Player({
           name: PLAYER_NAME,
-          volume: 0.8,
+          volume: PLAYER_VOLUME,
           getOAuthToken: (cb) => {
             session.getAccessToken().then(cb).catch(() => {});
           },
@@ -182,21 +356,57 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
         player.addListener('ready', ({ device_id }) => {
           deviceRef.current = device_id;
+          setThisDeviceId(device_id);
           setStatus('ready');
-          transferPlayback(device_id).catch((err) => {
-            if (err instanceof ApiError && err.reason === 'PREMIUM_REQUIRED') {
-              premiumBlocked.current = true;
-              showError(MESSAGES.premium);
-            }
-          });
+          const before = previousOwnId.current;
+          try {
+            sessionStorage.setItem(OWN_DEVICE_KEY, device_id);
+          } catch {
+            // ignore
+          }
+          // Don't take the music from a device that is playing (the Spotify app, a phone), or from the
+          // device she last picked. Otherwise, get this browser ready to play.
+          getPlayerState()
+            .catch(() => null)
+            .then((s) => {
+              const pref = readDevicePref();
+              // The page was reloaded while playing: carry on here.
+              if (s && before && s.device.id === before) {
+                previousOwnId.current = null;
+                return transferPlayback(device_id, s.is_playing).then(() => undefined);
+              }
+              previousOwnId.current = null;
+              if (s && s.device.id && s.device.id !== device_id && (s.is_playing || (pref && s.device.name === pref))) {
+                applyRemote(s);
+                return;
+              }
+              return transferPlayback(device_id).then(() => undefined);
+            })
+            .catch((err) => {
+              if (err instanceof ApiError && err.reason === 'PREMIUM_REQUIRED') {
+                premiumBlocked.current = true;
+                showError(MESSAGES.premium);
+              }
+            });
         });
         player.addListener('not_ready', () => {
           deviceRef.current = null;
+          setThisDeviceId(null);
           setStatus('loading');
         });
         player.addListener('player_state_changed', (state) => {
-          setPlayback(state);
-          setReceivedAt(Date.now());
+          if (state) {
+            setRemote(null);
+            setLocal({ state, at: Date.now() });
+            setLast(null);
+          } else {
+            // Spotify moved the music elsewhere, or let this player go idle. Keep the last song on
+            // screen (paused) until something else is playing.
+            const prev = localRef.current;
+            if (prev?.state.track_window.current_track) setLast({ ...prev.state, paused: true });
+            setLocal(null);
+            refreshSoon(300);
+          }
         });
         player.addListener('initialization_error', () => {
           setStatus('error');
@@ -230,11 +440,69 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playerRef.current = null;
       deviceRef.current = null;
     };
-  }, [showError]);
+  }, [showError, applyRemote, setRemote, refreshSoon]);
+
+  // While this browser isn't the one playing, keep an eye on what Spotify plays elsewhere.
+  const localActive = local !== null;
+  useEffect(() => {
+    if (localActive) {
+      setRemote(null);
+      pollRef.current = () => {};
+      return;
+    }
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    const tick = () => {
+      clearTimeout(timer);
+      if (stop) return;
+      if (!busy && !premiumBlocked.current) {
+        busy = true;
+        getPlayerState()
+          .then((s) => {
+            if (!stop) applyRemote(s);
+          })
+          .catch(() => {})
+          .finally(() => {
+            busy = false;
+          });
+      }
+      timer = setTimeout(tick, document.hidden ? POLL_HIDDEN_MS : POLL_MS);
+    };
+    pollRef.current = tick;
+    tick();
+    const onVisible = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [localActive, applyRemote, setRemote]);
 
   const play = useCallback(
     (body: PlayBody) => {
       if (premiumBlocked.current) return showError(MESSAGES.premium);
+      const r = remoteRef.current;
+      // Another device is playing: start the song there. Otherwise, here.
+      if (!localRef.current && r) {
+        if (r.device.is_restricted) return showError(MESSAGES.restricted);
+        setNotice(null);
+        startPlayback(r.device.id ?? '', body)
+          .then(() => refreshSoon())
+          .catch((err) => {
+            if (err instanceof ApiError && err.status === 404) {
+              // That device has gone (closed, asleep): play here instead.
+              saveDevicePref(null);
+              setRemote(null);
+              return playRef.current(body);
+            }
+            handleError(err);
+          });
+        return;
+      }
       const deviceId = deviceRef.current;
       if (!deviceId) return setNotice({ kind: 'info', text: MESSAGES.starting });
       // Mobile browsers only allow audio after a tap; this must run inside the tap handler.
@@ -242,91 +510,231 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       startKeepAlive();
       setNotice(null);
       startPlayback(deviceId, body).catch((err) => {
-        if (err instanceof SignedOutError) return;
-        if (err instanceof ApiError && err.reason === 'PREMIUM_REQUIRED') {
-          premiumBlocked.current = true;
-          return showError(MESSAGES.premium);
-        }
         if (err instanceof ApiError && err.status === 404) {
           playerRef.current?.disconnect();
           playerRef.current?.connect();
           return showError(MESSAGES.reconnecting);
         }
-        showError(MESSAGES.playFailed);
+        handleError(err);
       });
     },
-    [showError, startKeepAlive],
+    [showError, startKeepAlive, handleError, refreshSoon, setRemote],
+  );
+  const playRef = useRef(play);
+  playRef.current = play;
+
+  /** Starts the last song again in this browser, where it stopped, after Spotify let the player go idle. */
+  const resumeHere = useCallback(() => {
+    const s = lastRef.current;
+    const t = s?.track_window.current_track;
+    if (!s || !t) return;
+    const at = { position_ms: s.position };
+    const ctx = s.context.uri;
+    const inList = lastUris.current.indexOf(t.uri);
+    if (ctx && /^spotify:(playlist|album):/.test(ctx)) play({ context_uri: ctx, offset: { uri: t.uri }, ...at });
+    else if (!ctx && inList >= 0) {
+      const w = queueWindow(lastUris.current, inList);
+      play({ uris: w.uris, offset: { position: w.position }, ...at });
+    } else play({ uris: [t.uri], ...at });
+  }, [play]);
+
+  /** Runs a player command on whichever device is playing. */
+  const command = useCallback(
+    (onThis: (p: Spotify.Player) => Promise<void>, onOther: (deviceId: string | null) => Promise<void>) => {
+      if (localRef.current && playerRef.current) {
+        onThis(playerRef.current).catch(() => {});
+        return;
+      }
+      const r = remoteRef.current;
+      if (!r) return;
+      if (r.device.is_restricted) return showError(MESSAGES.restricted);
+      onOther(r.device.id)
+        .then(() => refreshSoon())
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 404) {
+            saveDevicePref(null);
+            setRemote(null);
+            return showError(MESSAGES.gone);
+          }
+          handleError(err);
+        });
+    },
+    [showError, handleError, refreshSoon, setRemote],
   );
 
-  const skipForward = useCallback((ahead: number) => {
-    void (async () => {
-      for (let i = 0; i <= ahead; i += 1) await playerRef.current?.nextTrack().catch(() => {});
-    })();
-  }, []);
+  /** Shows a change straight away; the player confirms it a moment later. */
+  const patchState = useCallback(
+    (fn: (s: Spotify.PlaybackState) => Spotify.PlaybackState) => {
+      if (localRef.current) {
+        setLocal((l) => (l ? { state: fn(l.state), at: Date.now() } : l));
+      } else if (remoteRef.current) {
+        const r = remoteRef.current;
+        setRemote({ ...r, state: fn(r.state), at: Date.now() });
+      }
+    },
+    [setRemote],
+  );
 
-  const value = useMemo<PlayerContextValue>(
-    () => ({
+  const skipForward = useCallback(
+    (ahead: number) => {
+      void (async () => {
+        for (let i = 0; i <= ahead; i += 1) {
+          if (localRef.current) await playerRef.current?.nextTrack().catch(() => {});
+          else if (remoteRef.current) await skipNext(remoteRef.current.device.id).catch(() => {});
+        }
+        refreshSoon();
+      })();
+    },
+    [refreshSoon],
+  );
+
+  /** Which way she last skipped, so a skipped explicit song keeps going the same way. */
+  const lastSkip = useRef<{ dir: 'next' | 'prev'; at: number }>({ dir: 'next', at: 0 });
+  /** Times explicit songs were skipped lately, to stop if a whole playlist is explicit. */
+  const explicitSkips = useRef<number[]>([]);
+
+  const togglePlay = useCallback(() => {
+    if (localRef.current) {
+      playerRef.current?.activateElement().catch(() => {});
+      if (localRef.current.state.paused) startKeepAlive();
+      playerRef.current?.togglePlay().catch(() => showError(MESSAGES.playFailed));
+      return;
+    }
+    const r = remoteRef.current;
+    if (r) {
+      const paused = r.state.paused;
+      patchState((s) => ({ ...s, paused: !paused }));
+      command(
+        () => Promise.resolve(),
+        (id) => (paused ? resumePlayback(id) : pausePlayback(id)),
+      );
+      return;
+    }
+    // Nothing is playing anywhere: start the last song again here.
+    resumeHere();
+  }, [startKeepAlive, showError, patchState, command, resumeHere]);
+
+  const next = useCallback(() => {
+    lastSkip.current = { dir: 'next', at: Date.now() };
+    // Her queue comes first: make sure Spotify has the next queued song before skipping.
+    void feedHead().then(() =>
+      command(
+        (p) => p.nextTrack(),
+        (id) => skipNext(id),
+      ),
+    );
+  }, [feedHead, command]);
+
+  const previous = useCallback(() => {
+    lastSkip.current = { dir: 'prev', at: Date.now() };
+    command(
+      (p) => p.previousTrack(),
+      (id) => skipPrevious(id),
+    );
+  }, [command]);
+
+  const value = useMemo<PlayerContextValue>(() => {
+    const playback = local?.state ?? remote?.state ?? last;
+    const receivedAt = local ? local.at : remote ? remote.at : 0;
+    const listeningOn: ListeningOn | null = local
+      ? { id: thisDeviceId, name: 'This browser', type: 'Computer', isThis: true }
+      : remote
+        ? { id: remote.device.id, name: remote.device.name, type: remote.device.type, isThis: false }
+        : null;
+    return {
       status,
       playback,
       receivedAt,
       notice,
       dismissNotice: () => setNotice(null),
       playTracks: (uris, index) => {
-        lastUris.current = uris;
-        const w = queueWindow(uris, index);
+        const f = withoutExplicit(uris, index);
+        if (f.index < 0) return setNotice({ kind: 'info', text: MESSAGES.explicit });
+        lastUris.current = f.uris;
+        const w = queueWindow(f.uris, f.index);
         play({ uris: w.uris, offset: { position: w.position } });
       },
-      playContext: (contextUri, offset) => play(offset ? { context_uri: contextUri, offset } : { context_uri: contextUri }),
-      togglePlay: () => {
-        playerRef.current?.activateElement().catch(() => {});
-        if (playback?.paused !== false) startKeepAlive();
-        playerRef.current?.togglePlay().catch(() => showError(MESSAGES.playFailed));
+      playContext: (contextUri, offset) => {
+        if (offset && explicitStatus(offset.uri)) return setNotice({ kind: 'info', text: MESSAGES.explicit });
+        play(offset ? { context_uri: contextUri, offset } : { context_uri: contextUri });
       },
-      next: () => {
-        // Her queue comes first: make sure Spotify has the next queued song before skipping.
-        void feedHead().then(() => playerRef.current?.nextTrack().catch(() => {}));
-      },
-      previous: () => void playerRef.current?.previousTrack().catch(() => {}),
+      togglePlay,
+      next,
+      previous,
       seek: (ms) => {
-        setPlayback((p) => (p ? { ...p, position: ms } : p));
-        setReceivedAt(Date.now());
-        playerRef.current?.seek(ms).catch(() => {});
+        patchState((s) => ({ ...s, position: ms }));
+        command(
+          (p) => p.seek(ms),
+          (id) => seekTo(ms, id),
+        );
       },
-      queueSongs: (tracks) => setUserQueue((q) => appendToQueue(q, makeEntries(tracks, Date.now()))),
+      queueSongs: (tracks) => {
+        const ok = tracks.filter((t) => !isExplicit(t));
+        if (ok.length) setUserQueue((q) => appendToQueue(q, makeEntries(ok, Date.now())));
+      },
       shuffleQueue: () => setUserQueue((q) => shuffleQueue(q)),
       userQueue,
       reconcile: (apiUris) => setUserQueue((q) => reconcileQueue(q, apiUris, Date.now())),
       playQueued: (index) => {
         const target = queueRef.current[index];
         if (!target) return;
+        if (isExplicit(target.track)) return setNotice({ kind: 'info', text: MESSAGES.explicit });
         void (async () => {
           // A song already handed to Spotify will play first whatever happens, so let it go by.
           if (index > 0 && queueRef.current[0]?.sentAt != null) {
-            await playerRef.current?.nextTrack().catch(() => {});
+            await new Promise<void>((res) => {
+              command(
+                (p) => p.nextTrack(),
+                (id) => skipNext(id),
+              );
+              setTimeout(res, 300);
+            });
           }
           setUserQueue((q) => {
             const i = q.findIndex((e) => e.id === target.id);
             return i < 0 ? q : q.slice(i);
           });
           await feedHead();
-          await playerRef.current?.nextTrack().catch(() => {});
+          command(
+            (p) => p.nextTrack(),
+            (id) => skipNext(id),
+          );
         })();
       },
       shuffle: !!playback?.shuffle,
       toggleShuffle: () => {
-        if (!playback) return;
+        if (!playback || (!local && !remote)) return;
         const on = !playback.shuffle;
-        // Show the change straight away; the player confirms it a moment later.
-        setPlayback((p) => (p ? { ...p, shuffle: on } : p));
-        setShuffle(on, deviceRef.current)
-          .then(bumpQueue)
+        patchState((s) => ({ ...s, shuffle: on }));
+        setShuffle(on, targetId())
+          .then(() => {
+            bumpQueue();
+            refreshSoon();
+          })
           .catch((err) => {
-            setPlayback((p) => (p ? { ...p, shuffle: !on } : p));
-            if (!(err instanceof SignedOutError)) showError(MESSAGES.shuffleFailed);
+            patchState((s) => ({ ...s, shuffle: !on }));
+            handleError(err, MESSAGES.shuffleFailed);
+          });
+      },
+      repeat: REPEAT_MODES[playback?.repeat_mode ?? 0] ?? 'off',
+      cycleRepeat: () => {
+        if (!playback || (!local && !remote)) return;
+        const from = playback.repeat_mode ?? 0;
+        const to = ((from + 1) % 3) as 0 | 1 | 2;
+        patchState((s) => ({ ...s, repeat_mode: to }));
+        setRepeat(REPEAT_MODES[to], targetId())
+          .then(() => {
+            bumpQueue();
+            refreshSoon();
+          })
+          .catch((err) => {
+            patchState((s) => ({ ...s, repeat_mode: from }));
+            handleError(err, MESSAGES.repeatFailed);
           });
       },
       queueVersion,
       jumpTo: (uri, ahead) => {
+        if (explicitStatus(uri)) return setNotice({ kind: 'info', text: MESSAGES.explicit });
         const ctx = playback?.context?.uri ?? '';
         const inList = lastUris.current.indexOf(uri);
         if (!ctx && inList >= 0) {
@@ -339,9 +747,67 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           skipForward(ahead);
         }
       },
-    }),
-    [status, playback, receivedAt, notice, play, showError, startKeepAlive, bumpQueue, queueVersion, userQueue, skipForward, feedHead, setUserQueue],
-  );
+      listeningOn,
+      thisDeviceId,
+      switchDevice: (device) => {
+        if (premiumBlocked.current) return showError(MESSAGES.premium);
+        if (!device.id) return;
+        if (device.is_restricted) return showError(MESSAGES.restricted);
+        const playing = playback ? !playback.paused : false;
+        setNotice(null);
+        if (device.id === deviceRef.current) {
+          saveDevicePref(null);
+          if (localRef.current) return;
+          // Inside the tap: lets this browser make sound, and brings the headphone buttons back here.
+          playerRef.current?.activateElement().catch(() => {});
+          if (playing) startKeepAlive();
+          if (!remoteRef.current && lastRef.current) return resumeHere();
+          transferPlayback(device.id, playing).catch((err) => handleError(err, MESSAGES.switchFailed));
+          return;
+        }
+        saveDevicePref(device.name);
+        // Show the new device straight away; the next check fills in the rest.
+        if (playback) {
+          setRemote({ state: { ...playback }, device: { ...device, is_active: true }, at: Date.now() });
+        }
+        transferPlayback(device.id, playing)
+          .then(() => {
+            refreshSoon(800);
+            refreshSoon(2500);
+          })
+          .catch((err) => {
+            refreshSoon(0);
+            handleError(err, MESSAGES.switchFailed);
+          });
+      },
+    };
+  }, [
+    local,
+    remote,
+    last,
+    thisDeviceId,
+    status,
+    notice,
+    play,
+    togglePlay,
+    next,
+    previous,
+    patchState,
+    command,
+    setUserQueue,
+    userQueue,
+    feedHead,
+    targetId,
+    bumpQueue,
+    refreshSoon,
+    handleError,
+    queueVersion,
+    skipForward,
+    showError,
+    startKeepAlive,
+    resumeHere,
+    setRemote,
+  ]);
 
   // The loop lives in the page while signed in, and is removed on sign-out.
   useEffect(() => {
@@ -365,7 +831,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           v.togglePlay();
           break;
         case 'MediaStop':
-          void playerRef.current?.pause();
+          if (v.playback && !v.playback.paused) v.togglePlay();
           break;
         case 'MediaTrackNext':
           v.next();
@@ -405,18 +871,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Headphone, AirPod, speaker, keyboard and lock-screen buttons. Set once; each handler reads the
-  // player at the moment it is pressed.
+  // player at the moment it is pressed. These only reach this page while it plays the music here.
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     const p = () => playerRef.current;
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
-      ['play', () => { startKeepAlive(); void p()?.resume(); }],
+      [
+        'play',
+        () => {
+          const l = localRef.current;
+          if (!l) {
+            // Spotify let this player go idle after a long pause: start the song again here.
+            startKeepAlive();
+            return latest.current.togglePlay();
+          }
+          // A single "play/pause" press on headphones arrives as "play" when the computer thought the
+          // music was paused. If it is actually playing, the press meant pause.
+          if (!l.state.paused) return void p()?.pause();
+          startKeepAlive();
+          void p()?.resume();
+        },
+      ],
       ['pause', () => void p()?.pause()],
       ['stop', () => void p()?.pause()],
       ['nexttrack', () => latest.current.next()],
-      ['previoustrack', () => void p()?.previousTrack()],
-      ['seekto', (d) => { if (d.seekTime != null) void p()?.seek(Math.round(d.seekTime * 1000)); }],
+      ['previoustrack', () => latest.current.previous()],
+      ['seekto', (d) => { if (d.seekTime != null) latest.current.seek(Math.round(d.seekTime * 1000)); }],
     ];
     for (const [action, fn] of handlers) {
       try {
@@ -432,7 +913,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         keepAlivePausing.current = false;
         return;
       }
-      void p()?.pause();
+      if (localRef.current) void p()?.pause();
     };
     el?.addEventListener('pause', onSystemPause);
     return () => {
@@ -447,29 +928,90 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
   }, [startKeepAlive]);
 
-  // Keep the inaudible loop and the lock screen in step with the music.
-  // Title and artist only: no album name and no artwork, ever.
+  const playback = value.playback;
   const currentTrack = playback?.track_window.current_track;
   const currentUri = currentTrack?.uri;
+  const repeatMode = playback?.repeat_mode ?? 0;
+  const elsewhere = !local && remote !== null;
 
   // The first queued song starting means it has played: take it off her queue.
   useEffect(() => {
     if (currentUri) setUserQueue((q) => advanceQueue(q, currentUri));
   }, [currentUri, setUserQueue]);
 
-  // Near the end of each song, hand Spotify the next queued song so it plays straight after.
+  // Explicit songs never play. If Spotify starts one (a playlist played from the top, a radio mix),
+  // skip it the way she was going. A song not seen before is checked with Spotify, with this
+  // browser's player muted meanwhile.
+  const liveTrack = local || remote ? currentUri : undefined;
+  useEffect(() => {
+    if (!liveTrack) return;
+    let live = true;
+    const skip = () => {
+      if (!live) return;
+      const now = Date.now();
+      explicitSkips.current = [...explicitSkips.current.filter((t) => now - t < 15000), now];
+      if (explicitSkips.current.length > 8) {
+        explicitSkips.current = [];
+        setNotice({ kind: 'info', text: MESSAGES.tooManyExplicit });
+        const v = latest.current;
+        if (v.playback && !v.playback.paused) v.togglePlay();
+        return;
+      }
+      setNotice({ kind: 'info', text: MESSAGES.skippedExplicit });
+      const goBack = lastSkip.current.dir === 'prev' && Date.now() - lastSkip.current.at < 4000;
+      if (goBack) latest.current.previous();
+      else latest.current.next();
+    };
+    // Learn what comes next too, so the next explicit song is caught the moment it starts.
+    const learnAhead = () => getQueue().catch(() => {});
+    const known = explicitStatus(liveTrack);
+    if (known === true) {
+      skip();
+      return () => {
+        live = false;
+      };
+    }
+    if (known === false) {
+      learnAhead();
+      return () => {
+        live = false;
+      };
+    }
+    const muted = !!localRef.current;
+    if (muted) void playerRef.current?.setVolume(0).catch(() => {});
+    getPlayerState()
+      .then((s) => {
+        if (s?.item?.uri === liveTrack && s.item.explicit) skip();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (muted) void playerRef.current?.setVolume(PLAYER_VOLUME).catch(() => {});
+        learnAhead();
+      });
+    return () => {
+      live = false;
+    };
+  }, [liveTrack]);
+
+  // Near the end of each song, hand Spotify the next queued song so it plays straight after. When
+  // another device plays, hand it over straight away, so that device's own buttons play it next.
   const hasUnsent = userQueue.length > 0 && userQueue[0].sentAt == null;
   const isPaused = playback ? playback.paused : true;
   useEffect(() => {
-    if (!hasUnsent || isPaused || !playback) return;
+    if (!hasUnsent || isPaused || !playback || repeatMode === 2 || (!local && !remote)) return;
+    if (elsewhere) {
+      void feedHead();
+      return;
+    }
+    const at = local?.at ?? 0;
     const check = () => {
-      const left = playback.duration - (playback.position + (Date.now() - receivedAt));
+      const left = playback.duration - (playback.position + (Date.now() - at));
       if (left <= FEED_BEFORE_END_MS) void feedHead();
     };
     check();
     const id = setInterval(check, 1000);
     return () => clearInterval(id);
-  }, [hasUnsent, isPaused, playback, receivedAt, feedHead]);
+  }, [hasUnsent, isPaused, playback, local, remote, elsewhere, repeatMode, feedHead]);
 
   // After starting something new, check Spotify still holds the queued song it was handed.
   const checkedFor = useRef<string | undefined>(undefined);
@@ -483,17 +1025,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }, 6000);
     return () => clearTimeout(t);
   }, [currentUri, setUserQueue]);
+
+  // Keep the inaudible loop and the lock screen in step with the music in this browser.
+  // Title and artist only: no album name and no artwork, ever.
   const paused = playback ? playback.paused : true;
   useEffect(() => {
     const el = keepAlive.current;
+    const hasMs = 'mediaSession' in navigator;
+    if (elsewhere) {
+      // Another device plays the music: let go of the headphone buttons completely, so they reach it.
+      if (el) {
+        if (!el.paused) {
+          keepAlivePausing.current = true;
+          el.pause();
+        }
+        if (el.getAttribute('src')) {
+          el.removeAttribute('src');
+          el.load();
+        }
+      }
+      if (hasMs) {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+      }
+      return;
+    }
     if (el) {
-      if (!paused && el.paused) el.play().catch(() => {});
+      if (!paused && el.paused) startKeepAlive();
       if (paused && !el.paused) {
         keepAlivePausing.current = true;
         el.pause();
       }
     }
-    if (!('mediaSession' in navigator)) return;
+    if (!hasMs) return;
     navigator.mediaSession.metadata = currentTrack
       ? new MediaMetadata({
           title: currentTrack.name,
@@ -504,13 +1068,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       : null;
     navigator.mediaSession.playbackState = currentTrack ? (paused ? 'paused' : 'playing') : 'none';
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUri, paused]);
+  }, [currentUri, paused, elsewhere]);
 
   // Lets the lock screen show the right time and accept scrubbing.
   const duration = playback?.duration ?? 0;
   const position = playback?.position ?? 0;
   useEffect(() => {
-    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || duration <= 0) return;
+    if (elsewhere || !('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || duration <= 0) return;
     try {
       navigator.mediaSession.setPositionState({
         duration: duration / 1000,
@@ -520,7 +1084,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore bad values from the player
     }
-  }, [duration, position]);
+  }, [duration, position, elsewhere]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

@@ -12,6 +12,7 @@ import {
 import { ActionMenu, type Action } from './ActionMenu';
 import { useSongActions } from './SongActions';
 import { formatTime } from './time';
+import { isExplicit } from '../player/explicit';
 
 /** What the list a song sits in allows: removing it (from this playlist or from Liked Songs). */
 export interface RowContext {
@@ -40,6 +41,8 @@ export const TrackRow = memo(function TrackRow({
   context?: RowContext;
 }) {
   const a = useSongActions();
+  // Explicit songs stay in the list, marked, but can't be played or queued.
+  const blocked = isExplicit(track);
   const artists = track.artists.map((x) => x.name).join(', ');
   const liked = a.isLiked(track.uri);
   const linkedArtists = track.artists.filter(
@@ -77,11 +80,11 @@ export const TrackRow = memo(function TrackRow({
   }));
 
   // Swipe right shows like / add / queue; swipe left shows delete / album / artist.
-  const startActions = [like, add, queue];
+  const startActions = blocked ? [like, add] : [like, add, queue];
   const endActions = [remove, album, artistActions[0]].filter((x): x is Action => !!x);
   // The desktop menu lists everything.
   const menuActions = [
-    queue,
+    ...(blocked ? [] : [queue]),
     ...(context?.removeIsUnlike ? [] : [like]),
     add,
     ...(remove ? [remove] : []),
@@ -107,13 +110,15 @@ export const TrackRow = memo(function TrackRow({
       <button
         ref={swipe.entryRef}
         type="button"
-        className={`entry${isCurrent ? ' entry--current' : ''}`}
+        className={`entry${isCurrent ? ' entry--current' : ''}${blocked ? ' entry--explicit' : ''}`}
         onClick={() => {
           if (swipe.consumeClick()) return;
+          if (blocked) return a.explicitBlocked();
           onPlay(index);
         }}
         {...swipe.handlers}
-        aria-label={`Play ${track.name} by ${artists}`}
+        aria-disabled={blocked || undefined}
+        aria-label={blocked ? `${track.name} by ${artists}. Explicit, can't be played` : `Play ${track.name} by ${artists}`}
         aria-current={isCurrent ? 'true' : undefined}
       >
         <span className="entry__num" aria-hidden="true">
@@ -122,6 +127,11 @@ export const TrackRow = memo(function TrackRow({
         <span className="entry__body">
           <span className="entry__line">
             <span className="entry__title">{track.name}</span>
+            {blocked && (
+              <span className="explicit-tag" aria-hidden="true">
+                Explicit
+              </span>
+            )}
             <span className="entry__leader" aria-hidden="true" />
             <span className="entry__time" aria-hidden="true">
               {formatTime(track.duration_ms)}

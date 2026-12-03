@@ -20,6 +20,7 @@ import {
 } from '../api/spotify';
 import { session, SignedOutError } from '../auth/session';
 import { usePlayer } from '../player/PlayerProvider';
+import { isExplicit } from '../player/explicit';
 import { AskDialog, type Ask } from './Dialogs';
 import { CloseIcon, LikedIcon } from './icons';
 import { ListStatus } from './ListStatus';
@@ -56,6 +57,8 @@ interface SongActionsValue {
   canEdit: (p: Playlist) => boolean;
   /** Only one swiped-open song at a time: opening one closes the last. */
   claimSwipe: (close: () => void) => void;
+  /** Says why an explicit song didn't play. */
+  explicitBlocked: () => void;
 }
 
 const Ctx = createContext<SongActionsValue | null>(null);
@@ -70,6 +73,7 @@ const MSG = {
   permission: 'Broskify needs your OK for this. Please sign in again to allow it.',
   failed: "That didn't work. Please check your internet connection and try again.",
   queueTooBig: 'Your queue is full (1,000 songs).',
+  explicit: "Songs marked Explicit can't be played here.",
 };
 
 const QUEUE_CAP = 500;
@@ -211,6 +215,7 @@ export function SongActionsProvider({
   const queue = useCallback(
     (track: Track) => {
       if (queueRef.current.length >= 1000) return toast(MSG.queueTooBig);
+      if (isExplicit(track)) return toast(MSG.explicit);
       queueSongs([track]);
       toast(`Added "${track.name}" to your queue.`);
     },
@@ -223,9 +228,16 @@ export function SongActionsProvider({
       getAllSongs(fetchPage, QUEUE_CAP)
         .then(({ songs, capped }) => {
           if (!songs.length) return toast(`${name} has no songs to add.`);
-          queueSongs(songs);
-          const n = `${songs.length} ${songs.length === 1 ? 'song' : 'songs'}`;
-          toast(capped ? `Added the first ${n} from ${name} to your queue.` : `Added ${n} from ${name} to your queue.`);
+          const clean = songs.filter((t) => !isExplicit(t));
+          const left = songs.length - clean.length;
+          if (!clean.length) return toast(`Every song in ${name} is marked Explicit, so none were added.`);
+          queueSongs(clean);
+          const n = `${clean.length} ${clean.length === 1 ? 'song' : 'songs'}`;
+          const skipped = left ? ` ${left} marked Explicit ${left === 1 ? 'was' : 'were'} left out.` : '';
+          toast(
+            (capped ? `Added the first ${n} from ${name} to your queue.` : `Added ${n} from ${name} to your queue.`) +
+              skipped,
+          );
         })
         .catch(fail);
     },
@@ -332,6 +344,7 @@ export function SongActionsProvider({
       fail,
       canEdit,
       claimSwipe,
+      explicitBlocked: () => toast(MSG.explicit),
     }),
     [
       finePointer,

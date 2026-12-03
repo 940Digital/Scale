@@ -43,6 +43,7 @@ export function makeEntries(tracks: Track[], now: number): QueuedEntry[] {
         uri: t.uri,
         name: t.name,
         duration_ms: t.duration_ms,
+        ...(t.explicit ? { explicit: true } : {}),
         artists: t.artists.map((a) => ({ id: a.id, name: a.name })),
         ...(t.album?.id ? { album: { id: t.album.id } } : {}),
       },
