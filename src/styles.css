@@ -169,8 +169,15 @@ button:disabled {
     var(--bg);
 }
 
+.logo {
+  width: min(220px, 60vw);
+  height: auto;
+  filter: drop-shadow(0 0 18px rgba(255, 122, 26, 0.45));
+}
+
 .wordmark {
-  font-size: 64px;
+  margin: -8px 0 0;
+  font-size: 56px;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;

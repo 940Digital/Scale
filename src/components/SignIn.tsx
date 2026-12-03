@@ -19,6 +19,7 @@ export function SignIn({ message }: { message?: string }) {
 
   return (
     <main className="center">
+      <img className="logo" src="/logo.png" alt="" width={480} height={405} />
       <h1 className="wordmark">Scale</h1>
       <p>Sign in with your Spotify account to play your music.</p>
       {message && (

@@ -75,7 +75,7 @@ npm test
 npm run build
 ```
 
-`npm run icons` regenerates the app icons in `public/icons/`.
+`npm run icons` regenerates the app icons and `public/logo.png` from `branding/logo-source.webp` (needs Python 3 with Pillow: `pip install pillow`).
 
 ## 5. Deploy to Vercel
 
@@ -142,7 +142,7 @@ Sign in once; the app stays signed in after that.
 13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played).
 14. **Opening the app takes over playback.** On `ready` the app transfers playback to itself, as specified, so music playing on another device pauses when the app opens.
 15. **Player name.** The spec named the player "Simple Player"; it is now "Scale" to match the app, so that is what shows in Spotify's device list.
-16. **Icons are placeholders** (a flame-colored play button) until the real logo is added. `npm run icons` rebuilds them.
+16. **Logo.** The dragon logo is kept as the original in `branding/logo-source.webp`. `npm run icons` (Python 3 with Pillow) turns it into the flame-colored home-screen icons, favicon and the sign-in screen logo.
 
 ## Troubleshooting
 
