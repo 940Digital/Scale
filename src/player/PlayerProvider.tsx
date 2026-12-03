@@ -42,15 +42,26 @@ let sdkPromise: Promise<void> | null = null;
  * Spotify's player makes its sound inside its own hidden frame, so headphone, AirPod and keyboard
  * media buttons go there and never reach this page. Playing an inaudible loop here while music plays
  * makes this page the one the phone or computer treats as "playing", so those buttons come to the
- * handlers below. The file is 6 s long because browsers ignore clips under 5 s for media controls.
+ * handlers below. The clip is 20 s long because browsers ignore short clips for media controls, and it
+ * sits in the page because Safari only counts audio that is part of the page.
  */
 function createKeepAlive(): HTMLAudioElement | null {
-  if (typeof Audio === 'undefined') return null;
-  const a = new Audio('/keepalive.wav');
+  if (typeof document === 'undefined') return null;
+  const a = document.createElement('audio');
+  a.src = '/keepalive.wav';
   a.loop = true;
   a.preload = 'auto';
   a.setAttribute('playsinline', '');
+  a.setAttribute('aria-hidden', 'true');
+  a.hidden = true;
   return a;
+}
+
+/** Typing in a box should never pause the music. */
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || !!el.closest?.('[role="menu"]');
 }
 function loadSdk(): Promise<void> {
   if (window.Spotify) return Promise.resolve();
@@ -217,6 +228,67 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }),
     [status, playback, receivedAt, notice, play, showError, startKeepAlive],
   );
+
+  // The loop lives in the page while signed in, and is removed on sign-out.
+  useEffect(() => {
+    const el = keepAlive.current;
+    if (el && !el.isConnected) document.body.appendChild(el);
+    return () => {
+      el?.pause();
+      el?.remove();
+    };
+  }, []);
+
+  // Keyboard: media keys when the browser passes them to the page, plus Space to play or pause and
+  // Shift + Right / Left arrow to skip, the same keys the Spotify app uses.
+  const latest = useRef(value);
+  latest.current = value;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const v = latest.current;
+      switch (e.key) {
+        case 'MediaPlayPause':
+          v.togglePlay();
+          break;
+        case 'MediaStop':
+          void playerRef.current?.pause();
+          break;
+        case 'MediaTrackNext':
+          v.next();
+          break;
+        case 'MediaTrackPrevious':
+          v.previous();
+          break;
+        case ' ':
+          // Space on a focused song would otherwise restart that song instead of pausing.
+          if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+          if (!v.playback) return;
+          if (!e.repeat) v.togglePlay();
+          break;
+        case 'ArrowRight':
+        case 'ArrowLeft':
+          if (!e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+          if (e.key === 'ArrowRight') v.next();
+          else v.previous();
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    // Stops Space from also "clicking" whatever button has focus when the key comes back up.
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === ' ' && latest.current.playback && !isTyping(e.target) && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
 
   // Headphone, AirPod, speaker, keyboard and lock-screen buttons. Set once; each handler reads the
   // player at the moment it is pressed.
