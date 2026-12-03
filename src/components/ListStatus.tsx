@@ -7,7 +7,7 @@ export function ListStatus({
   errorText,
   moreLabel,
 }: {
-  list: PagedList<unknown>;
+  list: Pick<PagedList<unknown>, "items" | "total" | "loading" | "error" | "hasMore" | "loadMore">;
   emptyText: string;
   errorText: string;
   /** When set, shows a "load more" button instead of relying on scrolling. */

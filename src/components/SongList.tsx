@@ -2,7 +2,7 @@ import type { Track } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
 import { ListStatus } from './ListStatus';
 import { LoadMoreSentinel } from './LoadMoreSentinel';
-import { TrackRow } from './Rows';
+import { TrackRow, type RowContext } from './TrackRow';
 import type { PagedList } from './usePagedList';
 
 /** Numbered contents list that loads more songs as you scroll. */
@@ -13,6 +13,7 @@ export function SongList({
   errorText,
   moreLabel,
   autoLoad = true,
+  context,
 }: {
   list: PagedList<Track>;
   onPlay: (index: number) => void;
@@ -21,6 +22,8 @@ export function SongList({
   /** Use a "show more" button instead of loading on scroll. */
   moreLabel?: string;
   autoLoad?: boolean;
+  /** What songs in this list can do beyond the usual (e.g. be removed). */
+  context?: RowContext;
 }) {
   const { playback } = usePlayer();
   const currentUri = playback?.track_window.current_track?.uri;
@@ -28,7 +31,7 @@ export function SongList({
     <>
       <ol className="contents">
         {list.items.map((t, i) => (
-          <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={onPlay} />
+          <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={onPlay} context={context} />
         ))}
       </ol>
       <ListStatus list={list} emptyText={emptyText} errorText={errorText} moreLabel={moreLabel} />

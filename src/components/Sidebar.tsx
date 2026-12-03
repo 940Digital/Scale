@@ -5,7 +5,12 @@ import { ListStatus } from './ListStatus';
 import { LoadMoreSentinel } from './LoadMoreSentinel';
 import type { PagedList } from './usePagedList';
 
-export type View = { kind: 'liked' } | { kind: 'search' } | { kind: 'playlist'; playlist: Playlist };
+export type View =
+  | { kind: 'liked' }
+  | { kind: 'search' }
+  | { kind: 'playlist'; playlist: Playlist }
+  | { kind: 'album'; albumId: string }
+  | { kind: 'artist'; artist: { id: string; name: string } };
 
 /** Left column: Search, Liked Songs, then every playlist. Choosing one shows it in the middle. */
 export function Sidebar({

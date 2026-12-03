@@ -3,7 +3,8 @@ import { searchPlaylists, searchTracks, type Playlist } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
 import { ListStatus } from './ListStatus';
 import { Ornament } from './Ornament';
-import { PlaylistRow, TrackRow } from './Rows';
+import { PlaylistRow } from './Rows';
+import { TrackRow } from './TrackRow';
 import { usePagedList } from './usePagedList';
 
 export function Search({ onOpenPlaylist }: { onOpenPlaylist: (p: Playlist) => void }) {

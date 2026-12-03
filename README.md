@@ -5,6 +5,7 @@ A minimal, distraction-free Spotify player for one person, styled like sumi ink 
 1. **Library on the left**: Search, Liked Songs, then every playlist. On phones it slides in from the left when you tap **Playlists**.
 2. **The open list in the middle**: whatever you picked on the left (Liked Songs, a playlist, or Search) fills most of the screen, with a big title and a Play button.
 3. **Now Playing sheet** at the bottom: song, artist, play/pause, previous, next and a progress bar.
+4. **Song actions.** On a computer, point at a song and click the **...** that appears. On a phone, swipe a song right for Like, Add to playlist and Play next, or left for Remove, Go to album and Go to artist.
 
 No podcasts, audiobooks, "Made for you", feeds, friend activity, ads, upsells, album art or playlist covers. High-contrast ink-on-paper theme, large text (18px minimum) and large buttons (44px minimum). It can be added to a phone's home screen like an app.
 
@@ -135,15 +136,16 @@ Sign in once; the app stays signed in after that.
 6. **Progress bar** can be dragged to jump within a song. It has a large invisible touch area.
 7. **Messages** appear in a box above the Now Playing bar with an OK button, written in plain English (not Premium, unsupported browser, connection lost, song unavailable).
 8. **Sign out** sits at the very bottom of the left column, out of the way, so it is hard to tap by accident.
-9. **Lock screen and headphone controls** are wired up through the Media Session API where the phone supports it.
+9. **Headphone, AirPod, speaker and lock-screen buttons.** Spotify's player makes its sound inside a hidden frame, so the browser sends those buttons there and they never reach the app. While music plays, the app also plays an inaudible 6-second loop (`public/keepalive.wav`, about -90 dB) so the browser treats this page as the one playing. Play, pause, next, previous and scrubbing then come to the app through the Media Session API. If the phone pauses the loop itself (AirPods taken out, headphones unplugged), the music pauses too.
 10. **Premium detection** relies on the player and the play endpoint. Spotify removed the `product` field from the profile endpoint in February 2026, so the app cannot check the plan in advance.
 11. **Service worker** caches only the app's own files so it opens fast. Spotify data, the Spotify player script and album art always come from the network.
 12. **Look.** Sumi ink on smooth sand-colored paper. Headings use Shippori Mincho and body text uses Zen Kaku Gothic New (bundled, so they work offline). Songs are laid out like a numbered contents page with a hairline running to each song's length. Vermilion, the red of a Japanese artist's seal, marks the song that is playing, and the play button is drawn as a carved seal. Contrast on the paper: ink 15:1, grey ink 7.3:1, vermilion 4.9:1.
-13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played).
+13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played). Song actions added `user-library-modify`, `playlist-read-collaborative`, `playlist-modify-public` and `playlist-modify-private`. Anyone who signed in before that change gets a "Sign in again" button the first time an action needs the new permission.
 14. **Opening the app takes over playback.** On `ready` the app transfers playback to itself, as specified, so music playing on another device pauses when the app opens.
 15. **Player name.** The spec named the player "Simple Player"; it is now "Broskify" to match the app, so that is what shows in Spotify's device list.
 16. **Logo.** The dragon logo is kept as the original in `branding/logo-source.webp`. `npm run icons` (Python 3 with Pillow) draws it in sumi ink for the sign-in screen, the header, the home-screen icons and a faint watermark on the page. The browser-tab icon is a vermilion seal with the dragon cut out in paper colour, so it stands out among other tabs; `favicon.ico` carries 16, 32 and 48px versions, and the links use `?v=seal` so browsers drop the old cached icon.
-17. **No artwork, ever.** Album art, playlist covers and album names are never shown. The app's data types do not even include those fields, so they cannot appear by accident. The phone's lock screen also gets only the song title and artist, with no artwork.
+17. **No artwork, ever.** Album art and playlist covers are never shown, and album names never appear beside songs (only as the title of an album page she chose to open). The app's data types do not even include those fields, so they cannot appear by accident. The phone's lock screen also gets only the song title and artist, with no artwork.
+18. **Song actions.** Remove and Like/Unlike show a message with **Undo** for 7 seconds. "Remove" only appears in Liked Songs and in playlists she made or collaborates on. In a playlist it removes every copy of that song, because Spotify no longer lets an app remove just one. "Play next" uses Spotify's queue. Spotify's public API has no "dislike" (hiding a song), so the heart toggles between Like and Remove from Liked Songs. The artist page lists songs found by searching for the artist, because Spotify removed "artist top tracks" in February 2026; its Play button plays the artist's own mix. The album page shows the album's name as its title but never its cover.
 
 ## Troubleshooting
 

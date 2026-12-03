@@ -11,6 +11,9 @@ export interface PagedList<T> {
   errorDetail: unknown;
   hasMore: boolean;
   loadMore: () => void;
+  /** Local edits after a change on Spotify, so the list updates without reloading. */
+  removeWhere: (match: (item: T) => boolean) => void;
+  insertAt: (index: number, item: T) => void;
 }
 
 /** Offset pagination. `key` resets the list (e.g. a new search query). Pass key = null to stay idle. */
@@ -50,7 +53,7 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
       .current(offsetRef.current)
       .then((page) => {
         if (gen !== generation.current) return;
-        offsetRef.current = page.offset + Math.max(page.items.length, 1);
+        offsetRef.current = page.nextOffset ?? page.offset + Math.max(page.items.length, 1);
         setItems((prev) => [...prev, ...page.items]);
         setTotal(page.total);
         setHasMore(page.next !== null && offsetRef.current < page.total);
@@ -67,5 +70,28 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
       });
   }, [key]);
 
-  return { items, total, loading, error, errorDetail, hasMore, loadMore };
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const removeWhere = useCallback((match: (item: T) => boolean) => {
+    const prev = itemsRef.current;
+    const kept = prev.filter((x) => !match(x));
+    const removed = prev.length - kept.length;
+    if (!removed) return;
+    itemsRef.current = kept;
+    offsetRef.current = Math.max(0, offsetRef.current - removed);
+    setItems(kept);
+    setTotal((t) => (t == null ? t : Math.max(0, t - removed)));
+  }, []);
+
+  const insertAt = useCallback((index: number, item: T) => {
+    const next = itemsRef.current.slice();
+    next.splice(Math.min(Math.max(index, 0), next.length), 0, item);
+    itemsRef.current = next;
+    offsetRef.current += 1;
+    setItems(next);
+    setTotal((t) => (t == null ? t : t + 1));
+  }, []);
+
+  return { items, total, loading, error, errorDetail, hasMore, loadMore, removeWhere, insertAt };
 }

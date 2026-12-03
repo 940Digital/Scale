@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PLAYER_NAME } from '../config';
 import { session, SignedOutError } from '../auth/session';
-import { ApiError, startPlayback, transferPlayback, type PlayBody } from '../api/spotify';
+import { addToQueue, ApiError, startPlayback, transferPlayback, type PlayBody } from '../api/spotify';
 
 export const MESSAGES = {
   premium:
@@ -30,11 +30,28 @@ interface PlayerContextValue {
   next: () => void;
   previous: () => void;
   seek: (ms: number) => void;
+  /** Adds a song after the current one. Rejects with ApiError if Spotify refuses. */
+  queue: (uri: string) => Promise<void>;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 let sdkPromise: Promise<void> | null = null;
+
+/**
+ * Spotify's player makes its sound inside its own hidden frame, so headphone, AirPod and keyboard
+ * media buttons go there and never reach this page. Playing an inaudible loop here while music plays
+ * makes this page the one the phone or computer treats as "playing", so those buttons come to the
+ * handlers below. The file is 6 s long because browsers ignore clips under 5 s for media controls.
+ */
+function createKeepAlive(): HTMLAudioElement | null {
+  if (typeof Audio === 'undefined') return null;
+  const a = new Audio('/keepalive.wav');
+  a.loop = true;
+  a.preload = 'auto';
+  a.setAttribute('playsinline', '');
+  return a;
+}
 function loadSdk(): Promise<void> {
   if (window.Spotify) return Promise.resolve();
   if (!sdkPromise) {
@@ -67,6 +84,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [receivedAt, setReceivedAt] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
   const premiumBlocked = useRef(false);
+  const keepAlive = useRef<HTMLAudioElement | null>(null);
+  const keepAlivePausing = useRef(false);
+  if (keepAlive.current === null) keepAlive.current = createKeepAlive();
+
+  /** Must also run inside taps: phones only let audio start from a user action. */
+  const startKeepAlive = useCallback(() => {
+    keepAlive.current?.play().catch(() => {});
+  }, []);
 
   const showError = useCallback((text: string) => setNotice({ kind: 'error', text }), []);
 
@@ -145,6 +170,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!deviceId) return setNotice({ kind: 'info', text: MESSAGES.starting });
       // Mobile browsers only allow audio after a tap; this must run inside the tap handler.
       playerRef.current?.activateElement().catch(() => {});
+      startKeepAlive();
       setNotice(null);
       startPlayback(deviceId, body).catch((err) => {
         if (err instanceof SignedOutError) return;
@@ -160,7 +186,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         showError(MESSAGES.playFailed);
       });
     },
-    [showError],
+    [showError, startKeepAlive],
   );
 
   const value = useMemo<PlayerContextValue>(
@@ -177,6 +203,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playContext: (contextUri, offset) => play(offset ? { context_uri: contextUri, offset } : { context_uri: contextUri }),
       togglePlay: () => {
         playerRef.current?.activateElement().catch(() => {});
+        if (playback?.paused !== false) startKeepAlive();
         playerRef.current?.togglePlay().catch(() => showError(MESSAGES.playFailed));
       },
       next: () => void playerRef.current?.nextTrack().catch(() => {}),
@@ -186,26 +213,96 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setReceivedAt(Date.now());
         playerRef.current?.seek(ms).catch(() => {});
       },
+      queue: (uri) => addToQueue(uri, deviceRef.current),
     }),
-    [status, playback, receivedAt, notice, play, showError],
+    [status, playback, receivedAt, notice, play, showError, startKeepAlive],
   );
 
-  // Lock-screen / headphone controls on phones. Title and artist only: no album name and no artwork,
-  // and this runs after every track change so it replaces anything the Spotify player set.
-  const currentUri = playback?.track_window.current_track?.uri;
+  // Headphone, AirPod, speaker, keyboard and lock-screen buttons. Set once; each handler reads the
+  // player at the moment it is pressed.
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
-    const t = playback?.track_window.current_track;
-    navigator.mediaSession.metadata = t
-      ? new MediaMetadata({ title: t.name, artist: t.artists.map((a) => a.name).join(', '), album: '', artwork: [] })
+    const ms = navigator.mediaSession;
+    const p = () => playerRef.current;
+    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+      ['play', () => { startKeepAlive(); void p()?.resume(); }],
+      ['pause', () => void p()?.pause()],
+      ['stop', () => void p()?.pause()],
+      ['nexttrack', () => void p()?.nextTrack()],
+      ['previoustrack', () => void p()?.previousTrack()],
+      ['seekto', (d) => { if (d.seekTime != null) void p()?.seek(Math.round(d.seekTime * 1000)); }],
+    ];
+    for (const [action, fn] of handlers) {
+      try {
+        ms.setActionHandler(action, fn);
+      } catch {
+        // this browser does not support that button
+      }
+    }
+    // If the phone pauses the loop itself (AirPods taken out, headphones unplugged), pause the music too.
+    const el = keepAlive.current;
+    const onSystemPause = () => {
+      if (keepAlivePausing.current) {
+        keepAlivePausing.current = false;
+        return;
+      }
+      void p()?.pause();
+    };
+    el?.addEventListener('pause', onSystemPause);
+    return () => {
+      for (const [action] of handlers) {
+        try {
+          ms.setActionHandler(action, null);
+        } catch {
+          // ignore
+        }
+      }
+      el?.removeEventListener('pause', onSystemPause);
+    };
+  }, [startKeepAlive]);
+
+  // Keep the inaudible loop and the lock screen in step with the music.
+  // Title and artist only: no album name and no artwork, ever.
+  const currentTrack = playback?.track_window.current_track;
+  const currentUri = currentTrack?.uri;
+  const paused = playback ? playback.paused : true;
+  useEffect(() => {
+    const el = keepAlive.current;
+    if (el) {
+      if (!paused && el.paused) el.play().catch(() => {});
+      if (paused && !el.paused) {
+        keepAlivePausing.current = true;
+        el.pause();
+      }
+    }
+    if (!('mediaSession' in navigator)) return;
+    navigator.mediaSession.metadata = currentTrack
+      ? new MediaMetadata({
+          title: currentTrack.name,
+          artist: currentTrack.artists.map((a) => a.name).join(', '),
+          album: '',
+          artwork: [],
+        })
       : null;
-    const p = playerRef.current;
-    navigator.mediaSession.setActionHandler('play', () => p?.resume());
-    navigator.mediaSession.setActionHandler('pause', () => p?.pause());
-    navigator.mediaSession.setActionHandler('nexttrack', () => p?.nextTrack());
-    navigator.mediaSession.setActionHandler('previoustrack', () => p?.previousTrack());
+    navigator.mediaSession.playbackState = currentTrack ? (paused ? 'paused' : 'playing') : 'none';
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUri, playback?.paused]);
+  }, [currentUri, paused]);
+
+  // Lets the lock screen show the right time and accept scrubbing.
+  const duration = playback?.duration ?? 0;
+  const position = playback?.position ?? 0;
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || duration <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: duration / 1000,
+        position: Math.min(position, duration) / 1000,
+        playbackRate: 1,
+      });
+    } catch {
+      // ignore bad values from the player
+    }
+  }, [duration, position]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

@@ -19,8 +19,24 @@ export interface Track {
   uri: string;
   name: string;
   duration_ms: number;
-  artists: { name: string }[];
-  // Album names and artwork are deliberately not modelled: Broskify never shows album art or cover images.
+  artists: { id?: string; name: string }[];
+  /** Only the id, for "Go to album". The album's artwork is deliberately not modelled: Broskify never shows it. */
+  album?: { id: string };
+}
+
+export interface AlbumInfo {
+  id: string;
+  uri: string;
+  name: string;
+  artists: { id?: string; name: string }[];
+  total_tracks?: number;
+  // images deliberately not modelled
+}
+
+export interface ArtistInfo {
+  id: string;
+  uri: string;
+  name: string;
 }
 
 export interface Playlist {
@@ -28,6 +44,7 @@ export interface Playlist {
   uri: string;
   name: string;
   owner?: { id?: string; display_name?: string | null };
+  collaborative?: boolean;
   /** Renamed from `tracks` in Spotify's Feb 2026 API update; both are read. */
   items?: { total: number } | null;
   tracks?: { total: number } | null;
@@ -38,6 +55,8 @@ export interface Page<T> {
   offset: number;
   total: number;
   next: string | null;
+  /** Where the next page starts, when items were filtered out of this one. */
+  nextOffset?: number;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -156,4 +175,74 @@ export function transferPlayback(deviceId: string): Promise<null> {
 
 export function playlistSongCount(p: Playlist): number | null {
   return p.items?.total ?? p.tracks?.total ?? null;
+}
+
+// ---------- Song actions ----------
+
+export function getMe(): Promise<{ id: string }> {
+  return request<{ id: string }>('/me');
+}
+
+export function addToQueue(uri: string, deviceId: string | null): Promise<void> {
+  const device = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : '';
+  return request<null>(`/me/player/queue?uri=${encodeURIComponent(uri)}${device}`, { method: 'POST' }).then(() => {});
+}
+
+/** Liked Songs. Since Feb 2026 these take Spotify URIs in the query string (max 40). */
+export function likeSongs(uris: string[]): Promise<void> {
+  return request<null>(`/me/library?uris=${uris.map(encodeURIComponent).join(',')}`, { method: 'PUT' }).then(() => {});
+}
+
+export function unlikeSongs(uris: string[]): Promise<void> {
+  return request<null>(`/me/library?uris=${uris.map(encodeURIComponent).join(',')}`, { method: 'DELETE' }).then(() => {});
+}
+
+export async function areLiked(uris: string[]): Promise<boolean[]> {
+  const res = await request<boolean[]>(`/me/library/contains?uris=${uris.map(encodeURIComponent).join(',')}`);
+  return Array.isArray(res) ? res : uris.map(() => false);
+}
+
+export function addToPlaylist(playlistId: string, uris: string[], position?: number): Promise<unknown> {
+  return request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
+    method: 'POST',
+    body: JSON.stringify(position == null ? { uris } : { uris, position }),
+  });
+}
+
+/** Removes every copy of the song from the playlist (Spotify has no "just this one" option any more). */
+export function removeFromPlaylist(playlistId: string, uri: string): Promise<unknown> {
+  return request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
+    method: 'DELETE',
+    body: JSON.stringify({ items: [{ uri }] }),
+  });
+}
+
+export function getAlbum(id: string): Promise<AlbumInfo> {
+  return request<AlbumInfo>(`/albums/${encodeURIComponent(id)}?market=from_token`);
+}
+
+export async function getAlbumSongs(id: string, offset: number): Promise<Page<Track>> {
+  const page = await request<Page<(Track & { is_playable?: boolean }) | null>>(
+    `/albums/${encodeURIComponent(id)}/tracks?limit=50&offset=${offset}&market=from_token`,
+  );
+  // Album songs come without an album reference; add it so every row can still offer "Go to album".
+  return { ...page, items: page.items.filter(notNull).map((t) => ({ ...t, album: { id } })) };
+}
+
+export function getArtist(id: string): Promise<ArtistInfo> {
+  return request<ArtistInfo>(`/artists/${encodeURIComponent(id)}`);
+}
+
+/**
+ * Songs by one artist. Spotify removed "artist top tracks" in Feb 2026, so this searches by the
+ * artist's name and keeps only songs that really credit this artist.
+ */
+export async function getArtistSongs(artist: { id: string; name: string }, offset: number): Promise<Page<Track>> {
+  const q = `artist:"${artist.name.replace(/"/g, '')}"`;
+  const page = await searchTracks(q, offset);
+  return {
+    ...page,
+    items: page.items.filter((t) => t.artists.some((a) => a.id === artist.id)),
+    nextOffset: page.offset + page.items.length,
+  };
 }

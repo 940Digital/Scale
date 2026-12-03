@@ -1,8 +1,8 @@
 // Service worker: makes the app installable and opens instantly.
 // Only this app's own files are cached. Spotify API calls, the Spotify player
 // script and album art always go straight to the network.
-const CACHE = 'broskify-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.ico?v=seal', '/icons/favicon-64.png?v=seal', '/icons/icon-192.png', '/logo.png', '/watermark.png'];
+const CACHE = 'broskify-v2';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/keepalive.wav', '/favicon.ico?v=seal', '/icons/favicon-64.png?v=seal', '/icons/icon-192.png', '/logo.png', '/watermark.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

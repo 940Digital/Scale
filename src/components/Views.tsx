@@ -1,7 +1,22 @@
-import { useCallback, useMemo } from 'react';
-import { getPlaylistSongs, isListingNotAllowed, playlistSongCount, type Playlist, type Track } from '../api/spotify';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  addToPlaylist,
+  getAlbum,
+  getAlbumSongs,
+  getArtistSongs,
+  getPlaylistSongs,
+  isListingNotAllowed,
+  playlistSongCount,
+  removeFromPlaylist,
+  type AlbumInfo,
+  type Playlist,
+  type Track,
+} from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
+import { BackIcon } from './icons';
+import { useSongActions } from './SongActions';
 import { SongList } from './SongList';
+import type { RowContext } from './TrackRow';
 import { usePagedList, type PagedList } from './usePagedList';
 
 function ViewHeader({
@@ -10,15 +25,22 @@ function ViewHeader({
   meta,
   onPlay,
   playDisabled,
+  onBack,
 }: {
   kicker: string;
   title: string;
   meta?: string;
   onPlay: () => void;
   playDisabled?: boolean;
+  onBack?: () => void;
 }) {
   return (
     <header className="view-head">
+      {onBack && (
+        <button type="button" className="btn btn--ghost view-head__back" onClick={onBack}>
+          <BackIcon size={22} /> Back
+        </button>
+      )}
       <p className="view-head__kicker">{kicker}</p>
       <h2 className="view-head__title">{title}</h2>
       <div className="view-head__row">
@@ -37,8 +59,13 @@ function songs(n: number | null) {
 
 export function LikedView({ liked }: { liked: PagedList<Track> }) {
   const { playTracks } = usePlayer();
+  const { toggleLike } = useSongActions();
   const uris = useMemo(() => liked.items.map((t) => t.uri), [liked.items]);
   const play = useCallback((i: number) => playTracks(uris, i), [playTracks, uris]);
+  const context = useMemo<RowContext>(
+    () => ({ remove: { label: 'Remove from Liked Songs', run: (t) => toggleLike(t) }, removeIsUnlike: true }),
+    [toggleLike],
+  );
   return (
     <div className="screen">
       <ViewHeader
@@ -51,6 +78,7 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
       <SongList
         list={liked}
         onPlay={play}
+        context={context}
         emptyText="You have no liked songs yet."
         errorText="Your liked songs didn't load. Check your internet connection."
       />
@@ -58,8 +86,9 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
   );
 }
 
-export function PlaylistView({ playlist }: { playlist: Playlist }) {
+export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?: () => void }) {
   const { playContext } = usePlayer();
+  const { canEdit, toast, fail } = useSongActions();
   const fetchPage = useCallback((offset: number) => getPlaylistSongs(playlist.id, offset), [playlist.id]);
   const list = usePagedList(fetchPage, playlist.id);
   const notAllowed = isListingNotAllowed(list.errorDetail);
@@ -73,9 +102,46 @@ export function PlaylistView({ playlist }: { playlist: Playlist }) {
     [list.items, playContext, playlist.uri],
   );
 
+  const editable = canEdit(playlist);
+  const { removeWhere, insertAt } = list;
+  const context = useMemo<RowContext | undefined>(
+    () =>
+      editable
+        ? {
+            remove: {
+              label: 'Remove from this playlist',
+              run: (t, i) => {
+                removeWhere((x) => x.uri === t.uri);
+                removeFromPlaylist(playlist.id, t.uri)
+                  .then(() =>
+                    toast(`Removed from ${playlist.name}.`, {
+                      label: 'Undo',
+                      run: () => {
+                        insertAt(i, t);
+                        addToPlaylist(playlist.id, [t.uri], i).catch(fail);
+                      },
+                    }),
+                  )
+                  .catch((err) => {
+                    insertAt(i, t);
+                    fail(err);
+                  });
+              },
+            },
+          }
+        : undefined,
+    [editable, removeWhere, insertAt, playlist.id, playlist.name, toast, fail],
+  );
+
   return (
     <div className="screen">
-      <ViewHeader kicker="Playlist" title={playlist.name} meta={songs(count)} onPlay={() => playContext(playlist.uri)} />
+      <ViewHeader
+        kicker="Playlist"
+        title={playlist.name}
+        meta={songs(count)}
+        onPlay={() => playContext(playlist.uri)}
+        onBack={onBack}
+      />
       {notAllowed ? (
         <div className="status status--note">
           <p>Spotify only shares the song list for playlists you made yourself.</p>
@@ -85,10 +151,89 @@ export function PlaylistView({ playlist }: { playlist: Playlist }) {
         <SongList
           list={list}
           onPlay={playAt}
+          context={context}
           emptyText="This playlist has no songs yet."
           errorText="This playlist didn't load. Check your internet connection."
         />
       )}
+    </div>
+  );
+}
+
+/** An album's songs. The album's name is the page title; its cover art is never shown. */
+export function AlbumView({ albumId, onBack }: { albumId: string; onBack?: () => void }) {
+  const { playContext } = usePlayer();
+  const [info, setInfo] = useState<AlbumInfo | null>(null);
+  const [infoFailed, setInfoFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getAlbum(albumId)
+      .then((a) => live && setInfo(a))
+      .catch(() => live && setInfoFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [albumId]);
+
+  const fetchPage = useCallback((offset: number) => getAlbumSongs(albumId, offset), [albumId]);
+  const list = usePagedList(fetchPage, albumId);
+  const uri = `spotify:album:${albumId}`;
+  const playAt = useCallback(
+    (i: number) => {
+      const t = list.items[i];
+      if (t) playContext(uri, { uri: t.uri });
+    },
+    [list.items, playContext, uri],
+  );
+  const context = useMemo<RowContext>(() => ({ hideAlbum: true }), []);
+  const by = info?.artists.map((a) => a.name).join(', ');
+  const count = info?.total_tracks ?? list.total;
+
+  return (
+    <div className="screen">
+      <ViewHeader
+        kicker="Album"
+        title={info?.name ?? (infoFailed ? 'Album' : ' ')}
+        meta={[by && `by ${by}`, songs(count)].filter(Boolean).join(' · ') || undefined}
+        onPlay={() => playContext(uri)}
+        onBack={onBack}
+      />
+      <SongList
+        list={list}
+        onPlay={playAt}
+        context={context}
+        emptyText="This album has no songs."
+        errorText="This album didn't load. Check your internet connection."
+      />
+    </div>
+  );
+}
+
+/** Songs by one artist, found through search (Spotify no longer lists an artist's top songs). */
+export function ArtistView({ artist, onBack }: { artist: { id: string; name: string }; onBack?: () => void }) {
+  const { playContext, playTracks } = usePlayer();
+  const fetchPage = useCallback((offset: number) => getArtistSongs(artist, offset), [artist]);
+  const list = usePagedList(fetchPage, artist.id);
+  const uris = useMemo(() => list.items.map((t) => t.uri), [list.items]);
+  const playAt = useCallback((i: number) => playTracks(uris, i), [playTracks, uris]);
+  const context = useMemo<RowContext>(() => ({ hideArtistId: artist.id }), [artist.id]);
+
+  return (
+    <div className="screen">
+      <ViewHeader
+        kicker="Artist"
+        title={artist.name}
+        meta="Play mixes their best-known songs"
+        onPlay={() => playContext(`spotify:artist:${artist.id}`)}
+        onBack={onBack}
+      />
+      <SongList
+        list={list}
+        onPlay={playAt}
+        context={context}
+        emptyText="No songs found for this artist."
+        errorText="This artist's songs didn't load. Check your internet connection."
+      />
     </div>
   );
 }

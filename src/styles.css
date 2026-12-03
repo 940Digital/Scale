@@ -530,6 +530,260 @@ button:disabled {
   transform: translateY(-3px);
 }
 
+/* ---------- Song actions ---------- */
+
+.entry-wrap {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Swiping: the song slides on paper over the coloured buttons beneath it. */
+.entry-wrap .entry {
+  position: relative;
+  z-index: 1;
+  touch-action: pan-y;
+}
+
+.entry-wrap[data-reveal='start'] .entry,
+.entry-wrap[data-reveal='end'] .entry {
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--hair);
+}
+
+.swipe-tray {
+  position: absolute;
+  top: 0;
+  bottom: 1px;
+  display: flex;
+  visibility: hidden;
+}
+
+.swipe-tray--start {
+  left: 0;
+}
+
+.swipe-tray--end {
+  right: 0;
+}
+
+.entry-wrap[data-reveal='start'] .swipe-tray--start,
+.entry-wrap[data-reveal='end'] .swipe-tray--end {
+  visibility: visible;
+}
+
+.swipe-btn {
+  width: 72px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: var(--on-shu);
+}
+
+.swipe-btn svg {
+  width: 28px;
+  height: 28px;
+}
+
+/* Traditional Japanese colours, each dark enough for a cream icon. */
+.swipe-btn--like { background: var(--shu); }        /* vermilion */
+.swipe-btn--add { background: #2b4c6f; }            /* indigo (ai) */
+.swipe-btn--queue { background: #4f6136; }          /* moss (koke) */
+.swipe-btn--remove { background: #6e1f2a; }         /* deep crimson */
+.swipe-btn--album { background: #8a5a14; }          /* tea gold (kincha) */
+.swipe-btn--artist { background: #574569; }         /* wisteria plum */
+
+.swipe-btn:active {
+  filter: brightness(0.88);
+}
+
+/* Desktop: a "..." button appears when the pointer is over the song. */
+.entry-wrap--menu .entry {
+  padding-right: 56px;
+}
+
+.entry__more {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.entry-wrap--menu:hover .entry__more,
+.entry-wrap--menu:focus-within .entry__more,
+.entry__more--open {
+  opacity: 1;
+}
+
+.entry__more:hover,
+.entry__more--open {
+  background: var(--sand);
+}
+
+.entry-wrap--menu:hover .entry {
+  background: rgba(27, 24, 21, 0.035);
+}
+
+.menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 270px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--paper-hi);
+  box-shadow: 0 14px 40px rgba(40, 28, 15, 0.22), 0 2px 6px rgba(40, 28, 15, 0.12);
+}
+
+.menu__item {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 19px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: var(--sand);
+  outline: none;
+}
+
+.menu__icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--on-shu);
+}
+
+.menu__icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.menu__item--like .menu__icon { background: var(--shu); }
+.menu__item--add .menu__icon { background: #2b4c6f; }
+.menu__item--queue .menu__icon { background: #4f6136; }
+.menu__item--remove .menu__icon { background: #6e1f2a; }
+.menu__item--album .menu__icon { background: #8a5a14; }
+.menu__item--artist .menu__icon { background: #574569; }
+
+/* Short confirmation above the player, with Undo where it makes sense. */
+.toast-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 560px;
+  padding: 10px 10px 10px 18px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--paper-hi);
+  box-shadow: 0 10px 30px rgba(27, 24, 21, 0.3);
+  animation: toast-in 0.2s ease-out;
+}
+
+.toast p {
+  flex: 1;
+}
+
+.toast__action {
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1.5px solid rgba(246, 241, 231, 0.5);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--paper-hi);
+  font-weight: 700;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* "Add to playlist" sheet. */
+.picker {
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(640px, calc(100dvh - 48px));
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--sand);
+  color: var(--ink);
+  box-shadow: 0 24px 60px rgba(27, 24, 21, 0.35);
+}
+
+.picker::backdrop {
+  background: rgba(27, 24, 21, 0.4);
+}
+
+.picker__inner {
+  padding: 16px 12px 20px 10px;
+}
+
+.picker__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 12px 12px;
+  border-bottom: 1.5px solid var(--ink);
+  margin-bottom: 8px;
+}
+
+.picker__title {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 26px;
+  line-height: 1.15;
+}
+
+.picker__song {
+  margin-top: 2px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.view-head__back {
+  margin: -14px 0 14px -10px;
+  padding: 0 16px 0 8px;
+}
+
 /* ---------- Playlists ---------- */
 
 .shelf {

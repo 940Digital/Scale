@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getLikedSongs, getMyPlaylists, type Playlist } from './api/spotify';
+import { getLikedSongs, getMe, getMyPlaylists, type Playlist } from './api/spotify';
 import { session } from './auth/session';
 import { MenuIcon } from './components/icons';
 import { NowPlayingBar } from './components/NowPlayingBar';
@@ -8,7 +8,8 @@ import { Sidebar, type View } from './components/Sidebar';
 import { SignIn } from './components/SignIn';
 import { usePagedList } from './components/usePagedList';
 import { useMediaQuery } from './components/useMediaQuery';
-import { LikedView, PlaylistView } from './components/Views';
+import { AlbumView, ArtistView, LikedView, PlaylistView } from './components/Views';
+import { SongActionsProvider } from './components/SongActions';
 import { PlayerProvider, usePlayer } from './player/PlayerProvider';
 
 type AuthState = { kind: 'callback' } | { kind: 'signedOut'; message?: string } | { kind: 'signedIn' };
@@ -63,7 +64,11 @@ export function App() {
 /** Wide screens: playlists fixed on the left, songs in the middle. Phones: playlists slide in from the left. */
 function Shell({ onSignOut }: { onSignOut: () => void }) {
   const wide = useMediaQuery('(min-width: 760px)');
-  const [view, setView] = useState<View>({ kind: 'liked' });
+  // Picking from the left column starts fresh; going to an album, artist or a playlist from search
+  // remembers where you were, so Back can return there.
+  const [history, setHistory] = useState<View[]>([{ kind: 'liked' }]);
+  const view = history[history.length - 1];
+  const [meId, setMeId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const { notice, dismissNotice } = usePlayer();
 
@@ -74,11 +79,22 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     loadPlaylists(); // fill the left column straight away
   }, [loadPlaylists]);
 
+  useEffect(() => {
+    getMe()
+      .then((me) => setMeId(me.id))
+      .catch(() => {});
+  }, []);
+
   const select = useCallback((v: View) => {
-    setView(v);
+    setHistory([v]);
     setDrawerOpen(false);
   }, []);
-  const openPlaylist = useCallback((p: Playlist) => select({ kind: 'playlist', playlist: p }), [select]);
+  const go = useCallback((v: View) => setHistory((h) => [...h.slice(-19), v]), []);
+  const back = useCallback(() => setHistory((h) => (h.length > 1 ? h.slice(0, -1) : h)), []);
+  const openPlaylist = useCallback((p: Playlist) => go({ kind: 'playlist', playlist: p }), [go]);
+  const openAlbum = useCallback((albumId: string) => go({ kind: 'album', albumId }), [go]);
+  const openArtist = useCallback((artist: { id: string; name: string }) => go({ kind: 'artist', artist }), [go]);
+  const onBack = history.length > 1 ? back : undefined;
 
   useEffect(() => {
     if (wide) setDrawerOpen(false);
@@ -94,6 +110,13 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const sidebarHidden = !wide && !drawerOpen;
 
   return (
+    <SongActionsProvider
+      meId={meId}
+      liked={liked}
+      playlists={playlists}
+      onOpenAlbum={openAlbum}
+      onOpenArtist={openArtist}
+    >
     <div className="app">
       <header className="masthead">
         {!wide && (
@@ -141,7 +164,17 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </main>
         {view.kind === 'playlist' && (
           <main className="pane" key={view.playlist.id}>
-            <PlaylistView playlist={view.playlist} />
+            <PlaylistView playlist={view.playlist} onBack={onBack} />
+          </main>
+        )}
+        {view.kind === 'album' && (
+          <main className="pane" key={`album-${view.albumId}`}>
+            <AlbumView albumId={view.albumId} onBack={onBack} />
+          </main>
+        )}
+        {view.kind === 'artist' && (
+          <main className="pane" key={`artist-${view.artist.id}`}>
+            <ArtistView artist={view.artist} onBack={onBack} />
           </main>
         )}
       </div>
@@ -157,5 +190,6 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
 
       <NowPlayingBar />
     </div>
+    </SongActionsProvider>
   );
 }

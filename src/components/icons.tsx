@@ -21,3 +21,19 @@ export const MenuIcon = ({ size = 24 }: P) =>
   svg(size, <path d="M3 6.5A1 1 0 0 1 4 5.5h16a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1zm0 5.5a1 1 0 0 1 1-1h16a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1zm1 4.5a1 1 0 1 0 0 2h10a1 1 0 1 0 0-2H4z" />);
 export const CloseIcon = ({ size = 24 }: P) =>
   svg(size, <path d="M5.3 5.3a1 1 0 0 1 1.4 0L12 10.6l5.3-5.3a1 1 0 1 1 1.4 1.4L13.4 12l5.3 5.3a1 1 0 0 1-1.4 1.4L12 13.4l-5.3 5.3a1 1 0 0 1-1.4-1.4l5.3-5.3-5.3-5.3a1 1 0 0 1 0-1.4z" />);
+export const LikedFilledIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M12 20.5s-7.5-4.6-9.3-9.6C1.6 7.6 3.7 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.3 0 5.4 3.1 4.3 6.4-1.8 5-9.3 9.6-9.3 9.6z" />);
+export const DotsIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M5 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z" />);
+export const AddToListIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M3 6a1 1 0 0 1 1-1h11a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1zm0 5a1 1 0 0 1 1-1h11a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1zm1 4a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H4zm14-2a1 1 0 0 1 1 1v2h2a1 1 0 1 1 0 2h-2v2a1 1 0 1 1-2 0v-2h-2a1 1 0 1 1 0-2h2v-2a1 1 0 0 1 1-1z" />);
+export const QueueIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M3 6a1 1 0 0 1 1-1h16a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1zm0 5a1 1 0 0 1 1-1h16a1 1 0 1 1 0 2H4a1 1 0 0 1-1-1zm1 4a1 1 0 1 0 0 2h9a1 1 0 1 0 0-2H4zm13-1.3v5.6a.7.7 0 0 0 1.07.6l4.5-2.8a.7.7 0 0 0 0-1.2l-4.5-2.8a.7.7 0 0 0-1.07.6z" />);
+export const TrashIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M9 3a1 1 0 0 0-1 1v1H4a1 1 0 0 0 0 2h1l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13h1a1 1 0 1 0 0-2h-4V4a1 1 0 0 0-1-1H9zm1 2h4v0h-4zm-2.98 2h9.96l-.98 13H8L7.02 7zM10 9.5a1 1 0 0 1 1 1v6a1 1 0 1 1-2 0v-6a1 1 0 0 1 1-1zm4 0a1 1 0 0 1 1 1v6a1 1 0 1 1-2 0v-6a1 1 0 0 1 1-1z" />);
+export const AlbumIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" />);
+export const ArtistIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4 20c0-3.9 3.6-6.5 8-6.5s8 2.6 8 6.5a1 1 0 1 1-2 0c0-2.6-2.6-4.5-6-4.5s-6 1.9-6 4.5a1 1 0 1 1-2 0z" />);
+export const BackIcon = ({ size = 24 }: P) =>
+  svg(size, <path d="M14.7 5.3a1 1 0 0 1 0 1.4L9.4 12l5.3 5.3a1 1 0 0 1-1.4 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.4 0z" />);
