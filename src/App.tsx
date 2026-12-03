@@ -64,7 +64,11 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
 
   return (
     <div className="app">
-      <header className="top">
+      <header className="masthead">
+        <div className="masthead__brand" aria-hidden="true">
+          <img className="masthead__logo" src="/logo.png" alt="" width={480} height={405} />
+          <span className="masthead__name">Scale</span>
+        </div>
         <nav className="tabs" aria-label="Main">
           <button type="button" className="tab" aria-current={tab === 'home' ? 'page' : undefined} onClick={() => setTab('home')}>
             <HomeIcon /> Home
@@ -86,7 +90,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       {notice && (
         <div className={`notice notice--${notice.kind} notice--docked`} role={notice.kind === 'error' ? 'alert' : 'status'}>
           <p>{notice.text}</p>
-          <button type="button" className="btn btn--quiet" onClick={dismissNotice}>
+          <button type="button" className="btn btn--ghost" onClick={dismissNotice}>
             OK
           </button>
         </div>

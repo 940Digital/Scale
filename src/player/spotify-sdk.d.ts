@@ -1,18 +1,13 @@
 // Minimal types for https://sdk.scdn.co/spotify-player.js
 
 declare namespace Spotify {
-  interface SdkImage {
-    url: string;
-    width?: number | null;
-    height?: number | null;
-  }
   interface SdkTrack {
     id: string | null;
     uri: string;
     name: string;
     duration_ms: number;
     artists: { name: string; uri: string }[];
-    album: { name: string; uri: string; images: SdkImage[] };
+    // album (with artwork) exists in the SDK but is deliberately left untyped: Scale never shows it.
   }
   interface PlaybackState {
     paused: boolean;

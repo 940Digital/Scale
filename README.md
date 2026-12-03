@@ -1,12 +1,12 @@
 # Scale
 
-A minimal, distraction-free Spotify player for one person, with a dragon theme: black scales with amber and flame highlights. It shows only three things:
+A minimal, distraction-free Spotify player for one person, styled like sumi ink on smooth sand-colored paper, with a vermilion seal for accents. It never shows album art or cover images. It shows only three things:
 
 1. **Home**: your Liked Songs, then your playlists.
 2. **Search**: one box; results are songs and playlists only.
-3. **Now Playing bar** at the bottom: cover art, song, artist, play/pause, previous, next and a progress bar.
+3. **Now Playing sheet** at the bottom: song, artist, play/pause, previous, next and a progress bar.
 
-No podcasts, audiobooks, "Made for you", feeds, friend activity, ads or upsells. Dark, high-contrast theme, large text (18px minimum) and large buttons (44px minimum). It can be added to a phone's home screen like an app.
+No podcasts, audiobooks, "Made for you", feeds, friend activity, ads, upsells, album art or playlist covers. High-contrast ink-on-paper theme, large text (18px minimum) and large buttons (44px minimum). It can be added to a phone's home screen like an app.
 
 Built with Vite, React and TypeScript. It is a static site with no server and no client secret.
 
@@ -138,11 +138,12 @@ Sign in once; the app stays signed in after that.
 9. **Lock screen and headphone controls** are wired up through the Media Session API where the phone supports it.
 10. **Premium detection** relies on the player and the play endpoint. Spotify removed the `product` field from the profile endpoint in February 2026, so the app cannot check the plan in advance.
 11. **Service worker** caches only the app's own files so it opens fast. Spotify data, the Spotify player script and album art always come from the network.
-12. **Colors.** A dragon theme: warm black with a faint scale pattern, amber `#FFB020` for highlights, and an amber-to-flame gradient on the main buttons and the progress bar. Amber and flame fills always use black icons and labels, which keeps contrast above 5:1.
+12. **Look.** Sumi ink on smooth sand-colored paper. Headings use Shippori Mincho and body text uses Zen Kaku Gothic New (bundled, so they work offline). Songs are laid out like a numbered contents page with a hairline running to each song's length. Vermilion, the red of a Japanese artist's seal, marks the song that is playing, and the play button is drawn as a carved seal. Contrast on the paper: ink 15:1, grey ink 7.3:1, vermilion 4.9:1.
 13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played).
 14. **Opening the app takes over playback.** On `ready` the app transfers playback to itself, as specified, so music playing on another device pauses when the app opens.
 15. **Player name.** The spec named the player "Simple Player"; it is now "Scale" to match the app, so that is what shows in Spotify's device list.
-16. **Logo.** The dragon logo is kept as the original in `branding/logo-source.webp`. `npm run icons` (Python 3 with Pillow) turns it into the flame-colored home-screen icons, favicon and the sign-in screen logo.
+16. **Logo.** The dragon logo is kept as the original in `branding/logo-source.webp`. `npm run icons` (Python 3 with Pillow) draws it in sumi ink for the sign-in screen, the header, the home-screen icons, the favicon and a faint watermark on the page.
+17. **No artwork, ever.** Album art, playlist covers and album names are never shown. The app's data types do not even include those fields, so they cannot appear by accident. The phone's lock screen also gets only the song title and artist, with no artwork.
 
 ## Troubleshooting
 

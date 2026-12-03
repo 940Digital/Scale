@@ -190,24 +190,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [status, playback, receivedAt, notice, play, showError],
   );
 
-  // Lock-screen / headphone controls on phones.
+  // Lock-screen / headphone controls on phones. Title and artist only: no album name and no artwork,
+  // and this runs after every track change so it replaces anything the Spotify player set.
+  const currentUri = playback?.track_window.current_track?.uri;
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const t = playback?.track_window.current_track;
     navigator.mediaSession.metadata = t
-      ? new MediaMetadata({
-          title: t.name,
-          artist: t.artists.map((a) => a.name).join(', '),
-          album: t.album.name,
-          artwork: t.album.images.map((i) => ({ src: i.url, sizes: i.width ? `${i.width}x${i.height}` : undefined })),
-        })
+      ? new MediaMetadata({ title: t.name, artist: t.artists.map((a) => a.name).join(', '), album: '', artwork: [] })
       : null;
     const p = playerRef.current;
     navigator.mediaSession.setActionHandler('play', () => p?.resume());
     navigator.mediaSession.setActionHandler('pause', () => p?.pause());
     navigator.mediaSession.setActionHandler('nexttrack', () => p?.nextTrack());
     navigator.mediaSession.setActionHandler('previoustrack', () => p?.previousTrack());
-  }, [playback?.track_window.current_track]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUri, playback?.paused]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

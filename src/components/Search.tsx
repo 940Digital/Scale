@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { searchPlaylists, searchTracks, type Playlist } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
 import { ListStatus } from './ListStatus';
+import { Ornament } from './Ornament';
 import { PlaylistRow, TrackRow } from './Rows';
 import { usePagedList } from './usePagedList';
 
@@ -52,8 +53,8 @@ export function Search() {
           inputRef.current?.blur(); // closes the phone keyboard so results are visible
         }}
       >
-        <label htmlFor="search-input" className="search-form__label">
-          Search for a song or playlist
+        <label htmlFor="search-input" className="chapter__title search-form__label">
+          Find a song or playlist
         </label>
         <div className="search-form__row">
           <input
@@ -72,7 +73,7 @@ export function Search() {
           {text && (
             <button
               type="button"
-              className="btn btn--quiet"
+              className="btn btn--ghost"
               onClick={() => {
                 setText('');
                 setQuery('');
@@ -85,20 +86,22 @@ export function Search() {
         </div>
       </form>
 
-      {!query && <p className="status">Type the name of a song, singer, or playlist.</p>}
+      {!query && <p className="status status--hint">Type the name of a song, a singer, or a playlist.</p>}
       {nothingFound && <p className="status">Nothing found for "{query}". Try different words.</p>}
 
       {query && !nothingFound && (
         <>
           <section aria-labelledby="song-results">
-            <div className="section-head">
-              <h2 id="song-results">Songs</h2>
-            </div>
-            <ul className="list">
+            <header className="chapter">
+              <h2 id="song-results" className="chapter__title">
+                Songs
+              </h2>
+            </header>
+            <ol className="contents">
               {tracks.items.map((t, i) => (
                 <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={playTrack} />
               ))}
-            </ul>
+            </ol>
             <ListStatus
               list={tracks}
               emptyText="No songs found."
@@ -106,11 +109,14 @@ export function Search() {
               moreLabel="Show more songs"
             />
           </section>
+          <Ornament />
           <section aria-labelledby="playlist-results">
-            <div className="section-head">
-              <h2 id="playlist-results">Playlists</h2>
-            </div>
-            <ul className="list">
+            <header className="chapter">
+              <h2 id="playlist-results" className="chapter__title">
+                Playlists
+              </h2>
+            </header>
+            <ul className="shelf">
               {playlists.items.map((p, i) => (
                 <PlaylistRow key={`${p.id}-${i}`} playlist={p} isCurrent={p.uri === contextUri} onPlay={playPlaylist} />
               ))}

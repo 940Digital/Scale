@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
 import { usePlayer } from '../player/PlayerProvider';
-import { MusicIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon } from './icons';
+import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from './icons';
+import { formatTime } from './time';
 
-export function formatTime(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-}
+export { formatTime };
 
+/** The Now Playing sheet: song and artist (never artwork), an ink progress line, and the controls. */
 export function NowPlayingBar() {
   const { playback, receivedAt, status, togglePlay, next, previous, seek } = usePlayer();
   const track = playback?.track_window.current_track ?? null;
   const paused = playback?.paused ?? true;
   const duration = playback?.duration ?? 0;
 
-  // Advance the progress bar locally between SDK updates.
+  // Advance the progress line locally between player updates.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (paused || !track) return;
@@ -30,8 +29,6 @@ export function NowPlayingBar() {
     setDragValue(null);
   };
 
-  const art = track?.album.images.slice().sort((a, b) => (a.width ?? 0) - (b.width ?? 0)).find((i) => (i.width ?? 0) >= 64)?.url
-    ?? track?.album.images[0]?.url;
   const artists = track?.artists.map((a) => a.name).join(', ') ?? '';
   const disabled = !track;
 
@@ -40,59 +37,62 @@ export function NowPlayingBar() {
   if (status === 'error') idleText = "Music can't play here right now.";
 
   return (
-    <footer className="bar" aria-label="Now playing">
-      <div className="bar__info">
-        {art ? <img className="bar__art" src={art} alt="" /> : <span className="bar__art cover--empty"><MusicIcon /></span>}
-        <div className="bar__text" aria-live="polite">
+    <footer className="sheet" aria-label="Now playing">
+      <div className="sheet__inner">
+        <div className="sheet__text" aria-live="polite">
           {track ? (
             <>
-              <span className="bar__title">{track.name}</span>
-              <span className="bar__artist">{artists}</span>
+              <span className="sheet__title">{track.name}</span>
+              <span className="sheet__artist">{artists}</span>
             </>
           ) : (
-            <span className="bar__artist">{idleText}</span>
+            <span className="sheet__idle">{idleText}</span>
           )}
         </div>
-      </div>
 
-      <div className="bar__progress">
-        <span className="bar__time" aria-hidden="true">{formatTime(position)}</span>
-        <input
-          type="range"
-          className="progress"
-          min={0}
-          max={Math.max(duration, 1)}
-          step={1000}
-          value={position}
-          disabled={disabled}
-          aria-label="Song position"
-          aria-valuetext={`${formatTime(position)} of ${formatTime(duration)}`}
-          style={{ '--pct': `${duration ? (position / duration) * 100 : 0}%` } as React.CSSProperties}
-          onChange={(e) => setDragValue(Number(e.target.value))}
-          onPointerUp={commitSeek}
-          onTouchEnd={commitSeek}
-          onKeyUp={commitSeek}
-          onBlur={commitSeek}
-        />
-        <span className="bar__time" aria-hidden="true">{formatTime(duration)}</span>
-      </div>
+        <div className="sheet__progress">
+          <span className="sheet__time" aria-hidden="true">
+            {formatTime(position)}
+          </span>
+          <input
+            type="range"
+            className="progress"
+            min={0}
+            max={Math.max(duration, 1)}
+            step={1000}
+            value={position}
+            disabled={disabled}
+            aria-label="Song position"
+            aria-valuetext={`${formatTime(position)} of ${formatTime(duration)}`}
+            style={{ '--pct': `${duration ? (position / duration) * 100 : 0}%` } as React.CSSProperties}
+            onChange={(e) => setDragValue(Number(e.target.value))}
+            onPointerUp={commitSeek}
+            onTouchEnd={commitSeek}
+            onKeyUp={commitSeek}
+            onBlur={commitSeek}
+          />
+          <span className="sheet__time" aria-hidden="true">
+            {formatTime(duration)}
+          </span>
+        </div>
 
-      <div className="bar__controls">
-        <button type="button" className="ctrl" onClick={previous} disabled={disabled} aria-label="Previous song">
-          <PrevIcon />
-        </button>
-        <button
-          type="button"
-          className="ctrl ctrl--main"
-          onClick={togglePlay}
-          disabled={disabled}
-          aria-label={paused ? 'Play' : 'Pause'}
-        >
-          {paused ? <PlayIcon size={32} /> : <PauseIcon size={32} />}
-        </button>
-        <button type="button" className="ctrl" onClick={next} disabled={disabled} aria-label="Next song">
-          <NextIcon />
-        </button>
+        <div className="sheet__controls">
+          <button type="button" className="ctrl" onClick={previous} disabled={disabled} aria-label="Previous song">
+            <PrevIcon />
+          </button>
+          <button
+            type="button"
+            className="seal"
+            onClick={togglePlay}
+            disabled={disabled}
+            aria-label={paused ? 'Play' : 'Pause'}
+          >
+            {paused ? <PlayIcon size={30} /> : <PauseIcon size={30} />}
+          </button>
+          <button type="button" className="ctrl" onClick={next} disabled={disabled} aria-label="Next song">
+            <NextIcon />
+          </button>
+        </div>
       </div>
     </footer>
   );

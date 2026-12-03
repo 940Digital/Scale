@@ -4,6 +4,7 @@ import { usePlayer } from '../player/PlayerProvider';
 import { LoadMoreSentinel } from './LoadMoreSentinel';
 import { PlaylistRow, TrackRow } from './Rows';
 import { ListStatus } from './ListStatus';
+import { Ornament } from './Ornament';
 import { usePagedList } from './usePagedList';
 
 export function Home({ onSignOut }: { onSignOut: () => void }) {
@@ -35,28 +36,30 @@ export function Home({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div className="screen">
       <section aria-labelledby="liked-heading">
-        <div className="section-head">
+        <header className="chapter">
           <div>
-            <h2 id="liked-heading">Liked Songs</h2>
-            {songCount && <p className="section-head__sub">{songCount}</p>}
+            <h2 id="liked-heading" className="chapter__title">
+              Liked Songs
+            </h2>
+            {songCount && <p className="chapter__sub">{songCount}</p>}
           </div>
           <button
             type="button"
-            className="btn btn--quiet"
+            className="btn btn--ghost"
             aria-expanded={likedOpen}
             aria-controls="liked-list"
             onClick={() => setLikedOpen((o) => !o)}
           >
             {likedOpen ? 'Hide songs' : 'Show songs'}
           </button>
-        </div>
+        </header>
         {likedOpen && (
           <>
-            <ul className="list" id="liked-list">
+            <ol className="contents" id="liked-list">
               {liked.items.map((t, i) => (
                 <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={playLiked} />
               ))}
-            </ul>
+            </ol>
             <ListStatus
               list={liked}
               emptyText="You have no liked songs yet."
@@ -66,11 +69,18 @@ export function Home({ onSignOut }: { onSignOut: () => void }) {
         )}
       </section>
 
+      <Ornament />
+
       <section aria-labelledby="playlists-heading">
-        <div className="section-head">
-          <h2 id="playlists-heading">Playlists</h2>
-        </div>
-        <ul className="list">
+        <header className="chapter">
+          <div>
+            <h2 id="playlists-heading" className="chapter__title">
+              Playlists
+            </h2>
+            <p className="chapter__sub">Tap one to play it from the start</p>
+          </div>
+        </header>
+        <ul className="shelf">
           {playlists.items.map((p, i) => (
             <PlaylistRow key={`${p.id}-${i}`} playlist={p} isCurrent={p.uri === contextUri} onPlay={playPlaylist} />
           ))}
@@ -88,7 +98,8 @@ export function Home({ onSignOut }: { onSignOut: () => void }) {
 
       {likedFinished && !playlists.hasMore && (
         <div className="screen-foot">
-          <button type="button" className="btn btn--quiet" onClick={onSignOut}>
+          <Ornament />
+          <button type="button" className="btn btn--ghost" onClick={onSignOut}>
             Sign out
           </button>
         </div>

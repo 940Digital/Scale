@@ -1,17 +1,8 @@
 import { memo } from 'react';
-import { pickImage, playlistSongCount, type Playlist, type Track } from '../api/spotify';
-import { MusicIcon } from './icons';
+import { playlistSongCount, type Playlist, type Track } from '../api/spotify';
+import { formatTime } from './time';
 
-function Cover({ src }: { src?: string }) {
-  return src ? (
-    <img className="cover" src={src} alt="" loading="lazy" decoding="async" />
-  ) : (
-    <span className="cover cover--empty">
-      <MusicIcon />
-    </span>
-  );
-}
-
+/** A song laid out like a line in a book's table of contents. Never shows artwork. */
 export const TrackRow = memo(function TrackRow({
   track,
   index,
@@ -28,21 +19,30 @@ export const TrackRow = memo(function TrackRow({
     <li>
       <button
         type="button"
-        className={`row${isCurrent ? ' row--current' : ''}`}
+        className={`entry${isCurrent ? ' entry--current' : ''}`}
         onClick={() => onPlay(index)}
         aria-label={`Play ${track.name} by ${artists}`}
         aria-current={isCurrent ? 'true' : undefined}
       >
-        <Cover src={pickImage(track.album.images)} />
-        <span className="row__text">
-          <span className="row__title">{track.name}</span>
-          <span className="row__sub">{isCurrent ? `Now playing · ${artists}` : artists}</span>
+        <span className="entry__num" aria-hidden="true">
+          {index + 1}
+        </span>
+        <span className="entry__body">
+          <span className="entry__line">
+            <span className="entry__title">{track.name}</span>
+            <span className="entry__leader" aria-hidden="true" />
+            <span className="entry__time" aria-hidden="true">
+              {formatTime(track.duration_ms)}
+            </span>
+          </span>
+          <span className="entry__by">{isCurrent ? <><b>Now playing</b> · {artists}</> : artists}</span>
         </span>
       </button>
     </li>
   );
 });
 
+/** A playlist shown as a titled volume. Tapping plays it from the start. Never shows a cover image. */
 export const PlaylistRow = memo(function PlaylistRow({
   playlist,
   isCurrent,
@@ -53,20 +53,22 @@ export const PlaylistRow = memo(function PlaylistRow({
   onPlay: (p: Playlist) => void;
 }) {
   const count = playlistSongCount(playlist);
-  const sub = count != null ? `Playlist · ${count} ${count === 1 ? 'song' : 'songs'}` : 'Playlist';
+  const sub = count != null ? `${count} ${count === 1 ? 'song' : 'songs'}` : 'Playlist';
   return (
     <li>
       <button
         type="button"
-        className={`row${isCurrent ? ' row--current' : ''}`}
+        className={`volume${isCurrent ? ' volume--current' : ''}`}
         onClick={() => onPlay(playlist)}
         aria-label={`Play playlist ${playlist.name}`}
         aria-current={isCurrent ? 'true' : undefined}
       >
-        <Cover src={pickImage(playlist.images)} />
-        <span className="row__text">
-          <span className="row__title">{playlist.name}</span>
-          <span className="row__sub">{isCurrent ? `Now playing · ${sub}` : sub}</span>
+        <span className="volume__text">
+          <span className="volume__name">{playlist.name}</span>
+          <span className="volume__sub">{isCurrent ? `Now playing · ${sub}` : sub}</span>
+        </span>
+        <span className="volume__play" aria-hidden="true">
+          Play
         </span>
       </button>
     </li>

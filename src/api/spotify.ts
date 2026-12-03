@@ -14,26 +14,19 @@ export class ApiError extends Error {
   }
 }
 
-export interface Image {
-  url: string;
-  width: number | null;
-  height: number | null;
-}
-
 export interface Track {
   id: string;
   uri: string;
   name: string;
   duration_ms: number;
   artists: { name: string }[];
-  album: { name: string; images: Image[] };
+  // Album names and artwork are deliberately not modelled: Scale never shows album art or cover images.
 }
 
 export interface Playlist {
   id: string;
   uri: string;
   name: string;
-  images: Image[] | null;
   owner?: { display_name?: string | null };
   /** Renamed from `tracks` in Spotify's Feb 2026 API update; both are read. */
   items?: { total: number } | null;
@@ -136,11 +129,4 @@ export function transferPlayback(deviceId: string): Promise<null> {
 
 export function playlistSongCount(p: Playlist): number | null {
   return p.items?.total ?? p.tracks?.total ?? null;
-}
-
-/** Smallest image that is still at least `min` pixels wide, for crisp but light thumbnails. */
-export function pickImage(images: Image[] | null | undefined, min = 64): string | undefined {
-  if (!images || images.length === 0) return undefined;
-  const sorted = [...images].sort((a, b) => (a.width ?? 0) - (b.width ?? 0));
-  return (sorted.find((i) => (i.width ?? 0) >= min) ?? sorted[sorted.length - 1]).url;
 }
