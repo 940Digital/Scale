@@ -18,4 +18,4 @@ export const SCOPES = [
 export const AUTHORIZE_URL = 'https://accounts.spotify.com/authorize';
 export const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 export const API_BASE = 'https://api.spotify.com/v1';
-export const PLAYER_NAME = 'Simple Player';
+export const PLAYER_NAME = 'Scale';

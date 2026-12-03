@@ -1,7 +1,7 @@
 // Service worker: makes the app installable and opens instantly.
 // Only this app's own files are cached. Spotify API calls, the Spotify player
 // script and album art always go straight to the network.
-const CACHE = 'simple-player-v1';
+const CACHE = 'scale-v1';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
