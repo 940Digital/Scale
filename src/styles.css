@@ -603,6 +603,7 @@ button:disabled {
 
 .entry__more {
   position: absolute;
+  z-index: 2; /* above the song row (z-index 1), or clicks land on the row and play it */
   top: 50%;
   right: 2px;
   width: 46px;
