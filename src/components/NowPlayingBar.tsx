@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { usePlayer } from '../player/PlayerProvider';
-import { NextIcon, PauseIcon, PlayIcon, PrevIcon } from './icons';
+import { NextIcon, PauseIcon, PlayIcon, PrevIcon, QueueIcon, ShuffleIcon } from './icons';
 import { formatTime } from './time';
 
 export { formatTime };
 
 /** The Now Playing sheet: song and artist (never artwork), an ink progress line, and the controls. */
-export function NowPlayingBar() {
-  const { playback, receivedAt, status, togglePlay, next, previous, seek } = usePlayer();
+export function NowPlayingBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; onToggleQueue: () => void }) {
+  const { playback, receivedAt, status, togglePlay, next, previous, seek, shuffle, toggleShuffle } = usePlayer();
   const track = playback?.track_window.current_track ?? null;
   const paused = playback?.paused ?? true;
   const duration = playback?.duration ?? 0;
@@ -77,6 +77,17 @@ export function NowPlayingBar() {
         </div>
 
         <div className="sheet__controls">
+          <button
+            type="button"
+            className={`ctrl ctrl--toggle${shuffle ? ' ctrl--on' : ''}`}
+            onClick={toggleShuffle}
+            disabled={disabled}
+            aria-pressed={shuffle}
+            aria-label="Shuffle"
+            title={shuffle ? 'Shuffle is on' : 'Shuffle is off'}
+          >
+            <ShuffleIcon />
+          </button>
           <button type="button" className="ctrl" onClick={previous} disabled={disabled} aria-label="Previous song">
             <PrevIcon />
           </button>
@@ -91,6 +102,18 @@ export function NowPlayingBar() {
           </button>
           <button type="button" className="ctrl" onClick={next} disabled={disabled} aria-label="Next song">
             <NextIcon />
+          </button>
+          <button
+            id="upnext-toggle"
+            type="button"
+            className={`ctrl ctrl--toggle${queueOpen ? ' ctrl--on' : ''}`}
+            onClick={onToggleQueue}
+            aria-expanded={queueOpen}
+            aria-controls="up-next"
+            aria-label="Up next"
+            title={queueOpen ? 'Hide up next' : 'Show up next'}
+          >
+            <QueueIcon />
           </button>
         </div>
       </div>

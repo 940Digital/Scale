@@ -14,6 +14,7 @@ declare namespace Spotify {
     position: number;
     duration: number;
     timestamp: number;
+    shuffle: boolean;
     context: { uri: string | null };
     disallows: Partial<Record<'pausing' | 'resuming' | 'skipping_prev' | 'skipping_next' | 'seeking', boolean>>;
     track_window: { current_track: SdkTrack | null; previous_tracks: SdkTrack[]; next_tracks: SdkTrack[] };

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PLAYER_NAME } from '../config';
 import { session, SignedOutError } from '../auth/session';
-import { addToQueue, ApiError, startPlayback, transferPlayback, type PlayBody } from '../api/spotify';
+import { addToQueue, ApiError, setShuffle, startPlayback, transferPlayback, type PlayBody } from '../api/spotify';
 
 export const MESSAGES = {
   premium:
@@ -12,6 +12,7 @@ export const MESSAGES = {
   playFailed: "Spotify couldn't play that right now. Please try again.",
   songFailed: "Spotify couldn't play that song. Please pick another one.",
   tapPlay: 'Tap the play button to start the music.',
+  shuffleFailed: "Shuffle didn't change. Please try again.",
 };
 
 export type Notice = { kind: 'error' | 'info'; text: string };
@@ -32,6 +33,12 @@ interface PlayerContextValue {
   seek: (ms: number) => void;
   /** Adds a song after the current one. Rejects with ApiError if Spotify refuses. */
   queue: (uri: string) => Promise<void>;
+  shuffle: boolean;
+  toggleShuffle: () => void;
+  /** Goes up by one whenever the songs coming up change (a song queued, shuffle switched). */
+  queueVersion: number;
+  /** Plays a song from Up Next. `ahead` is its place in that list, 0 for the very next song. */
+  jumpTo: (uri: string, ahead: number) => void;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -95,6 +102,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [receivedAt, setReceivedAt] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
   const premiumBlocked = useRef(false);
+  const [queueVersion, setQueueVersion] = useState(0);
+  const bumpQueue = useCallback(() => setQueueVersion((v) => v + 1), []);
+  /** The song list last started with playTracks, so Up Next can jump within it. */
+  const lastUris = useRef<string[]>([]);
   const keepAlive = useRef<HTMLAudioElement | null>(null);
   const keepAlivePausing = useRef(false);
   if (keepAlive.current === null) keepAlive.current = createKeepAlive();
@@ -208,6 +219,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       notice,
       dismissNotice: () => setNotice(null),
       playTracks: (uris, index) => {
+        lastUris.current = uris;
         const w = queueWindow(uris, index);
         play({ uris: w.uris, offset: { position: w.position } });
       },
@@ -224,9 +236,38 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setReceivedAt(Date.now());
         playerRef.current?.seek(ms).catch(() => {});
       },
-      queue: (uri) => addToQueue(uri, deviceRef.current),
+      queue: (uri) => addToQueue(uri, deviceRef.current).then(bumpQueue),
+      shuffle: !!playback?.shuffle,
+      toggleShuffle: () => {
+        if (!playback) return;
+        const on = !playback.shuffle;
+        // Show the change straight away; the player confirms it a moment later.
+        setPlayback((p) => (p ? { ...p, shuffle: on } : p));
+        setShuffle(on, deviceRef.current)
+          .then(bumpQueue)
+          .catch((err) => {
+            setPlayback((p) => (p ? { ...p, shuffle: !on } : p));
+            if (!(err instanceof SignedOutError)) showError(MESSAGES.shuffleFailed);
+          });
+      },
+      queueVersion,
+      jumpTo: (uri, ahead) => {
+        const ctx = playback?.context?.uri ?? '';
+        const inList = lastUris.current.indexOf(uri);
+        if (!ctx && inList >= 0) {
+          const w = queueWindow(lastUris.current, inList);
+          play({ uris: w.uris, offset: { position: w.position } });
+        } else if (/^spotify:(playlist|album):/.test(ctx)) {
+          play({ context_uri: ctx, offset: { uri } });
+        } else {
+          // Anything else (an artist mix, a song added with Play next): skip forward to it.
+          void (async () => {
+            for (let i = 0; i <= ahead; i += 1) await playerRef.current?.nextTrack().catch(() => {});
+          })();
+        }
+      },
     }),
-    [status, playback, receivedAt, notice, play, showError, startKeepAlive],
+    [status, playback, receivedAt, notice, play, showError, startKeepAlive, bumpQueue, queueVersion],
   );
 
   // The loop lives in the page while signed in, and is removed on sign-out.

@@ -37,3 +37,21 @@ export const ArtistIcon = ({ size = 24 }: P) =>
   svg(size, <path d="M12 3a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4 20c0-3.9 3.6-6.5 8-6.5s8 2.6 8 6.5a1 1 0 1 1-2 0c0-2.6-2.6-4.5-6-4.5s-6 1.9-6 4.5a1 1 0 1 1-2 0z" />);
 export const BackIcon = ({ size = 24 }: P) =>
   svg(size, <path d="M14.7 5.3a1 1 0 0 1 0 1.4L9.4 12l5.3 5.3a1 1 0 0 1-1.4 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.4 0z" />);
+export const ShuffleIcon = ({ size = 24 }: P) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M3 7h3.5c2.2 0 3.6 1 4.8 2.8l2.4 4.4c1.2 1.8 2.6 2.8 4.8 2.8H21" />
+    <path d="M3 17h3.5c1.5 0 2.6-.5 3.5-1.4M14 8.4c.9-.9 2-1.4 3.5-1.4H21" />
+    <path d="M18 4l3 3-3 3M18 14l3 3-3 3" />
+  </svg>
+);

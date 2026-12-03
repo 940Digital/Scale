@@ -188,6 +188,21 @@ export function addToQueue(uri: string, deviceId: string | null): Promise<void> 
   return request<null>(`/me/player/queue?uri=${encodeURIComponent(uri)}${device}`, { method: 'POST' }).then(() => {});
 }
 
+/** Turns shuffle on or off for the songs playing now. */
+export function setShuffle(on: boolean, deviceId: string | null): Promise<void> {
+  const device = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : '';
+  return request<null>(`/me/player/shuffle?state=${on}${device}`, { method: 'PUT' }).then(() => {});
+}
+
+/**
+ * What plays after the current song: songs added with "Play next" first, then the rest of the
+ * playlist or album (in shuffled order when shuffle is on). Podcasts are left out.
+ */
+export async function getQueue(): Promise<Track[]> {
+  const res = await request<{ queue?: ((Track & { type?: string }) | null)[] } | null>('/me/player/queue');
+  return (res?.queue ?? []).filter((t): t is Track & { type?: string } => !!t && (t.type ?? 'track') === 'track' && !!t.uri);
+}
+
 /** Liked Songs. Since Feb 2026 these take Spotify URIs in the query string (max 40). */
 export function likeSongs(uris: string[]): Promise<void> {
   return request<null>(`/me/library?uris=${uris.map(encodeURIComponent).join(',')}`, { method: 'PUT' }).then(() => {});

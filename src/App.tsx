@@ -10,7 +10,10 @@ import { usePagedList } from './components/usePagedList';
 import { useMediaQuery } from './components/useMediaQuery';
 import { AlbumView, ArtistView, LikedView, PlaylistView } from './components/Views';
 import { SongActionsProvider } from './components/SongActions';
+import { UpNext } from './components/UpNext';
 import { PlayerProvider, usePlayer } from './player/PlayerProvider';
+
+const UPNEXT_KEY = 'broskify.upNext';
 
 type AuthState = { kind: 'callback' } | { kind: 'signedOut'; message?: string } | { kind: 'signedIn' };
 
@@ -70,6 +73,9 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const view = history[history.length - 1];
   const [meId, setMeId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Up Next sits on the right as its own column on wide screens and is remembered there.
+  const docked = useMediaQuery('(min-width: 1100px)');
+  const [queueOpen, setQueueOpen] = useState(() => docked && localStorage.getItem(UPNEXT_KEY) === '1');
   const { notice, dismissNotice } = usePlayer();
 
   const liked = usePagedList(getLikedSongs, 'liked');
@@ -99,6 +105,23 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   useEffect(() => {
     if (wide) setDrawerOpen(false);
   }, [wide]);
+
+  useEffect(() => {
+    setQueueOpen(docked && localStorage.getItem(UPNEXT_KEY) === '1');
+  }, [docked]);
+
+  const toggleQueue = useCallback(() => {
+    setQueueOpen((o) => {
+      if (docked) localStorage.setItem(UPNEXT_KEY, o ? '0' : '1');
+      return !o;
+    });
+    setDrawerOpen(false);
+  }, [docked]);
+  const closeQueue = useCallback(() => {
+    setQueueOpen(false);
+    if (docked) localStorage.setItem(UPNEXT_KEY, '0');
+    document.getElementById('upnext-toggle')?.focus({ preventScroll: true });
+  }, [docked]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -136,7 +159,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </div>
       </header>
 
-      <div className="layout">
+      <div className={`layout${docked && queueOpen ? ' layout--queue' : ''}`}>
         <nav
           id="library"
           className={`sidebar${!wide ? ' sidebar--drawer' : ''}${drawerOpen ? ' sidebar--open' : ''}`}
@@ -177,6 +200,9 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
             <ArtistView artist={view.artist} onBack={onBack} />
           </main>
         )}
+
+        <UpNext open={queueOpen} docked={docked} onClose={closeQueue} />
+        {!docked && queueOpen && <div className="scrim" onClick={closeQueue} aria-hidden="true" />}
       </div>
 
       {notice && (
@@ -188,7 +214,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </div>
       )}
 
-      <NowPlayingBar />
+      <NowPlayingBar queueOpen={queueOpen} onToggleQueue={toggleQueue} />
     </div>
     </SongActionsProvider>
   );
