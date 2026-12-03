@@ -42,15 +42,15 @@ export const TrackRow = memo(function TrackRow({
   );
 });
 
-/** A playlist shown as a titled volume. Tapping plays it from the start. Never shows a cover image. */
+/** A playlist card (search results). Tapping opens it. Never shows a cover image. */
 export const PlaylistRow = memo(function PlaylistRow({
   playlist,
   isCurrent,
-  onPlay,
+  onOpen,
 }: {
   playlist: Playlist;
   isCurrent: boolean;
-  onPlay: (p: Playlist) => void;
+  onOpen: (p: Playlist) => void;
 }) {
   const count = playlistSongCount(playlist);
   const sub = count != null ? `${count} ${count === 1 ? 'song' : 'songs'}` : 'Playlist';
@@ -59,8 +59,8 @@ export const PlaylistRow = memo(function PlaylistRow({
       <button
         type="button"
         className={`volume${isCurrent ? ' volume--current' : ''}`}
-        onClick={() => onPlay(playlist)}
-        aria-label={`Play playlist ${playlist.name}`}
+        onClick={() => onOpen(playlist)}
+        aria-label={`Open playlist ${playlist.name}`}
         aria-current={isCurrent ? 'true' : undefined}
       >
         <span className="volume__text">
@@ -68,7 +68,7 @@ export const PlaylistRow = memo(function PlaylistRow({
           <span className="volume__sub">{isCurrent ? `Now playing · ${sub}` : sub}</span>
         </span>
         <span className="volume__play" aria-hidden="true">
-          Play
+          Open
         </span>
       </button>
     </li>

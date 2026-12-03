@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { getLikedSongs, getMyPlaylists, type Playlist } from './api/spotify';
 import { session } from './auth/session';
-import { Home } from './components/Home';
-import { HomeIcon, SearchIcon } from './components/icons';
+import { MenuIcon } from './components/icons';
 import { NowPlayingBar } from './components/NowPlayingBar';
 import { Search } from './components/Search';
+import { Sidebar, type View } from './components/Sidebar';
 import { SignIn } from './components/SignIn';
+import { usePagedList } from './components/usePagedList';
+import { useMediaQuery } from './components/useMediaQuery';
+import { LikedView, PlaylistView } from './components/Views';
 import { PlayerProvider, usePlayer } from './player/PlayerProvider';
 
 type AuthState = { kind: 'callback' } | { kind: 'signedOut'; message?: string } | { kind: 'signedIn' };
@@ -56,36 +60,91 @@ export function App() {
   );
 }
 
-type Tab = 'home' | 'search';
-
+/** Wide screens: playlists fixed on the left, songs in the middle. Phones: playlists slide in from the left. */
 function Shell({ onSignOut }: { onSignOut: () => void }) {
-  const [tab, setTab] = useState<Tab>('home');
+  const wide = useMediaQuery('(min-width: 760px)');
+  const [view, setView] = useState<View>({ kind: 'liked' });
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const { notice, dismissNotice } = usePlayer();
+
+  const liked = usePagedList(getLikedSongs, 'liked');
+  const playlists = usePagedList(getMyPlaylists, 'playlists');
+  const loadPlaylists = playlists.loadMore;
+  useEffect(() => {
+    loadPlaylists(); // fill the left column straight away
+  }, [loadPlaylists]);
+
+  const select = useCallback((v: View) => {
+    setView(v);
+    setDrawerOpen(false);
+  }, []);
+  const openPlaylist = useCallback((p: Playlist) => select({ kind: 'playlist', playlist: p }), [select]);
+
+  useEffect(() => {
+    if (wide) setDrawerOpen(false);
+  }, [wide]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setDrawerOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+
+  const sidebarHidden = !wide && !drawerOpen;
 
   return (
     <div className="app">
       <header className="masthead">
+        {!wide && (
+          <button
+            type="button"
+            className="btn btn--ghost masthead__menu"
+            aria-expanded={drawerOpen}
+            aria-controls="library"
+            onClick={() => setDrawerOpen(true)}
+          >
+            <MenuIcon size={22} /> Playlists
+          </button>
+        )}
         <div className="masthead__brand" aria-hidden="true">
           <img className="masthead__logo" src="/logo.png" alt="" width={480} height={405} />
           <span className="masthead__name">Scale</span>
         </div>
-        <nav className="tabs" aria-label="Main">
-          <button type="button" className="tab" aria-current={tab === 'home' ? 'page' : undefined} onClick={() => setTab('home')}>
-            <HomeIcon /> Home
-          </button>
-          <button type="button" className="tab" aria-current={tab === 'search' ? 'page' : undefined} onClick={() => setTab('search')}>
-            <SearchIcon /> Search
-          </button>
-        </nav>
       </header>
 
-      {/* Both screens stay mounted so switching keeps your place and your search. */}
-      <main className="main" hidden={tab !== 'home'}>
-        <Home onSignOut={onSignOut} />
-      </main>
-      <main className="main" hidden={tab !== 'search'}>
-        <Search />
-      </main>
+      <div className="layout">
+        <nav
+          id="library"
+          className={`sidebar${!wide ? ' sidebar--drawer' : ''}${drawerOpen ? ' sidebar--open' : ''}`}
+          aria-label="Library"
+          aria-hidden={sidebarHidden || undefined}
+          inert={sidebarHidden || undefined}
+        >
+          <Sidebar
+            view={view}
+            onSelect={select}
+            liked={liked}
+            playlists={playlists}
+            onSignOut={onSignOut}
+            onClose={wide ? undefined : () => setDrawerOpen(false)}
+          />
+        </nav>
+        {!wide && drawerOpen && <div className="scrim" onClick={() => setDrawerOpen(false)} aria-hidden="true" />}
+
+        {/* Liked Songs and Search stay loaded so switching keeps your place and your search. */}
+        <main className="pane" hidden={view.kind !== 'liked'}>
+          <LikedView liked={liked} />
+        </main>
+        <main className="pane" hidden={view.kind !== 'search'}>
+          <Search onOpenPlaylist={openPlaylist} />
+        </main>
+        {view.kind === 'playlist' && (
+          <main className="pane" key={view.playlist.id}>
+            <PlaylistView playlist={view.playlist} />
+          </main>
+        )}
+      </div>
 
       {notice && (
         <div className={`notice notice--${notice.kind} notice--docked`} role={notice.kind === 'error' ? 'alert' : 'status'}>

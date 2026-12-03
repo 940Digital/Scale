@@ -7,6 +7,8 @@ export interface PagedList<T> {
   total: number | null;
   loading: boolean;
   error: boolean;
+  /** The last error itself, so callers can tell "not allowed" apart from "no internet". */
+  errorDetail: unknown;
   hasMore: boolean;
   loadMore: () => void;
 }
@@ -17,6 +19,7 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
   const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const [errorDetail, setErrorDetail] = useState<unknown>(null);
   const [hasMore, setHasMore] = useState(key !== null);
   const busy = useRef(false);
   const generation = useRef(0);
@@ -31,6 +34,7 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
     setItems([]);
     setTotal(null);
     setError(false);
+    setErrorDetail(null);
     setLoading(false);
     setHasMore(key !== null);
   }, [key]);
@@ -41,6 +45,7 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
     const gen = generation.current;
     setLoading(true);
     setError(false);
+    setErrorDetail(null);
     fetchRef
       .current(offsetRef.current)
       .then((page) => {
@@ -53,6 +58,7 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
       .catch((err) => {
         if (gen !== generation.current || err instanceof SignedOutError) return;
         setError(true);
+        setErrorDetail(err);
       })
       .finally(() => {
         if (gen !== generation.current) return;
@@ -61,5 +67,5 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
       });
   }, [key]);
 
-  return { items, total, loading, error, hasMore, loadMore };
+  return { items, total, loading, error, errorDetail, hasMore, loadMore };
 }

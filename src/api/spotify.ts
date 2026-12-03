@@ -27,7 +27,7 @@ export interface Playlist {
   id: string;
   uri: string;
   name: string;
-  owner?: { display_name?: string | null };
+  owner?: { id?: string; display_name?: string | null };
   /** Renamed from `tracks` in Spotify's Feb 2026 API update; both are read. */
   items?: { total: number } | null;
   tracks?: { total: number } | null;
@@ -90,6 +90,33 @@ export async function getLikedSongs(offset: number, limit = 50): Promise<Page<Tr
 export async function getMyPlaylists(offset: number, limit = 50): Promise<Page<Playlist>> {
   const page = await request<Page<Playlist | null>>(`/me/playlists?limit=${limit}&offset=${offset}`);
   return { ...page, items: page.items.filter(notNull) };
+}
+
+type PlaylistEntry = {
+  is_local?: boolean;
+  /** Renamed from `track` in Spotify's Feb 2026 API update; both are read. */
+  item?: (Track & { type?: string }) | null;
+  track?: (Track & { type?: string }) | null;
+};
+
+/**
+ * Songs in one playlist. Podcast episodes and local files are left out.
+ * Since Feb 2026 Spotify only returns this for playlists the user owns or collaborates on;
+ * for followed playlists it answers 403, which callers treat as "can play, can't list".
+ */
+export async function getPlaylistSongs(playlistId: string, offset: number, limit = 50): Promise<Page<Track>> {
+  const page = await request<Page<PlaylistEntry | null>>(
+    `/playlists/${encodeURIComponent(playlistId)}/items?limit=${limit}&offset=${offset}&market=from_token`,
+  );
+  const items = page.items
+    .map((e) => (e && !e.is_local ? (e.item ?? e.track ?? null) : null))
+    .filter((t): t is Track & { type?: string } => !!t && (t.type === undefined || t.type === 'track') && !!t.uri);
+  return { ...page, items };
+}
+
+/** True when Spotify refuses to list a playlist's songs (it is someone else's playlist). */
+export function isListingNotAllowed(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 403 || err.status === 404);
 }
 
 /** Spotify caps search pages at 10 results (Feb 2026 change). */

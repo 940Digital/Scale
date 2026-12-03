@@ -6,11 +6,11 @@ import { Ornament } from './Ornament';
 import { PlaylistRow, TrackRow } from './Rows';
 import { usePagedList } from './usePagedList';
 
-export function Search() {
+export function Search({ onOpenPlaylist }: { onOpenPlaylist: (p: Playlist) => void }) {
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const { playback, playTracks, playContext } = usePlayer();
+  const { playback, playTracks } = usePlayer();
 
   // Search as the user types, after a short pause.
   useEffect(() => {
@@ -35,7 +35,6 @@ export function Search() {
   const contextUri = playback?.context.uri;
   const trackUris = useMemo(() => tracks.items.map((t) => t.uri), [tracks.items]);
   const playTrack = useCallback((i: number) => playTracks(trackUris, i), [playTracks, trackUris]);
-  const playPlaylist = useCallback((p: Playlist) => playContext(p.uri), [playContext]);
 
   const nothingFound =
     query && !tracks.loading && !playlists.loading && !tracks.error && !playlists.error &&
@@ -118,7 +117,7 @@ export function Search() {
             </header>
             <ul className="shelf">
               {playlists.items.map((p, i) => (
-                <PlaylistRow key={`${p.id}-${i}`} playlist={p} isCurrent={p.uri === contextUri} onPlay={playPlaylist} />
+                <PlaylistRow key={`${p.id}-${i}`} playlist={p} isCurrent={p.uri === contextUri} onOpen={onOpenPlaylist} />
               ))}
             </ul>
             <ListStatus

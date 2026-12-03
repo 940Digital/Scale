@@ -13,6 +13,8 @@ OUT = ROOT / "public"
 
 PAPER = (0xEF, 0xE7, 0xD8)  # sand paper, matches --paper
 INK = (0x1B, 0x18, 0x15)  # sumi ink, matches --ink
+SHU = (0xB3, 0x35, 0x1D)  # vermilion seal, matches --shu
+PAPER_HI = (0xF6, 0xF1, 0xE7)  # matches --on-shu
 
 
 def logo_mask() -> Image.Image:
@@ -56,6 +58,32 @@ def icon(size: int, art_ratio: float, rounded: bool = False) -> Image.Image:
     return img
 
 
+def seal_favicon(size: int) -> Image.Image:
+    """Browser-tab icon: a vermilion hanko seal with the dragon cut out in paper colour.
+
+    Drawn at 8x and scaled down so the edges stay crisp at 16-64px.
+    """
+    big = size * 8
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, big - 1, big - 1], radius=round(big * 0.2), fill=SHU + (255,))
+    ringed = size >= 48  # at tab size the ring only crowds the dragon
+    if ringed:
+        # Thin inner ring, like the border carved into a seal.
+        inset = round(big * 0.075)
+        d.rounded_rectangle(
+            [inset, inset, big - 1 - inset, big - 1 - inset],
+            radius=round(big * 0.14),
+            outline=PAPER_HI + (150,),
+            width=max(1, round(big * 0.028)),
+        )
+    m = fit(logo_mask(), round(big * (0.72 if ringed else 0.9)))
+    art = Image.new("RGBA", m.size, PAPER_HI + (255,))
+    art.putalpha(m)
+    img.alpha_composite(art, ((big - art.width) // 2, (big - art.height) // 2))
+    return img.resize((size, size), Image.LANCZOS)
+
+
 def main() -> None:
     icons = OUT / "icons"
     icons.mkdir(parents=True, exist_ok=True)
@@ -64,7 +92,10 @@ def main() -> None:
     # Maskable icons get cropped to a circle by Android: keep the art inside the safe zone.
     icon(512, 0.62).save(icons / "icon-maskable-512.png", optimize=True)
     icon(180, 0.78).save(icons / "apple-touch-icon.png", optimize=True)
-    icon(64, 0.88, rounded=True).save(icons / "favicon-64.png", optimize=True)
+    seal_favicon(64).save(icons / "favicon-64.png", optimize=True)
+    seal_favicon(32).save(icons / "favicon-32.png", optimize=True)
+    ico = [seal_favicon(n) for n in (16, 32, 48)]
+    ico[-1].save(OUT / "favicon.ico", format="ICO", sizes=[(16, 16), (32, 32), (48, 48)], append_images=ico[:-1])
     ink_logo(480).save(OUT / "logo.png", optimize=True)
     ink_logo(680, opacity=0.045).save(OUT / "watermark.png", optimize=True)
     print("icons, logo and watermark written")

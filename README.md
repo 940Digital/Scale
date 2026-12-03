@@ -2,8 +2,8 @@
 
 A minimal, distraction-free Spotify player for one person, styled like sumi ink on smooth sand-colored paper, with a vermilion seal for accents. It never shows album art or cover images. It shows only three things:
 
-1. **Home**: your Liked Songs, then your playlists.
-2. **Search**: one box; results are songs and playlists only.
+1. **Library on the left**: Search, Liked Songs, then every playlist. On phones it slides in from the left when you tap **Playlists**.
+2. **The open list in the middle**: whatever you picked on the left (Liked Songs, a playlist, or Search) fills most of the screen, with a big title and a Play button.
 3. **Now Playing sheet** at the bottom: song, artist, play/pause, previous, next and a progress bar.
 
 No podcasts, audiobooks, "Made for you", feeds, friend activity, ads, upsells, album art or playlist covers. High-contrast ink-on-paper theme, large text (18px minimum) and large buttons (44px minimum). It can be added to a phone's home screen like an app.
@@ -110,7 +110,7 @@ Sign in once; the app stays signed in after that.
 | Login redirect, callback, auto refresh, sign out | `src/auth/session.ts` |
 | Spotify Web API calls | `src/api/spotify.ts` |
 | Web Playback SDK player ("Scale") | `src/player/PlayerProvider.tsx` |
-| Screens | `src/components/Home.tsx`, `Search.tsx`, `NowPlayingBar.tsx` |
+| Screens | `src/App.tsx` (layout), `src/components/Sidebar.tsx`, `Views.tsx`, `Search.tsx`, `NowPlayingBar.tsx` |
 | PWA | `public/manifest.webmanifest`, `public/sw.js` |
 
 **Sign-in.** Authorization Code flow with PKCE. The app creates a random verifier, sends its SHA-256 challenge to Spotify, and exchanges the returned code using the verifier. No client secret exists anywhere in the app. Tokens are stored in `localStorage`.
@@ -127,14 +127,14 @@ Sign in once; the app stays signed in after that.
 
 ## Choices made where the spec was silent
 
-1. **Tapping a playlist plays it.** There is no separate playlist page, because the spec allows only three screens. Since February 2026 Spotify also only returns the song list for playlists the user owns, so a song list would be empty for followed playlists anyway. Playback uses the playlist itself (`context_uri`), so it works for every playlist.
-2. **"Hide songs" button on Liked Songs.** Liked Songs load first as you scroll, and playlists continue after the last liked song. Someone with thousands of liked songs could never reach their playlists, so the Liked Songs heading has a Hide/Show button. Hiding it brings the playlists straight up.
+1. **Tapping a playlist opens it in the middle.** Its songs fill the page; tap any song to start there, or tap Play for the top. Since February 2026 Spotify only returns the song list for playlists the user made (or collaborates on). For playlists they only follow, the page says so in plain English and the Play button still works, because playback uses the playlist itself (`context_uri`).
+2. **Playlists always visible.** On screens 760px and wider the library is a fixed left column, so playlists are never buried under a long Liked Songs list. On phones there is no room for two columns, so the same list is a drawer behind the **Playlists** button and closes as soon as you pick something.
 3. **Continuing through Liked Songs and search results.** Spotify has no public way to play "Liked Songs" as a whole, so the app sends a list of songs: up to 50 before the tapped song and 250 after it, from what has loaded so far. Previous/next work within that list.
 4. **Search** runs automatically 0.45 seconds after you stop typing, and also on Enter (which also closes the phone keyboard). Spotify now caps search at 10 results per request, so each result list has a **Show more** button.
-5. **Navigation.** Two large buttons at the top, Home and Search. Both screens stay loaded, so switching keeps your place and your search.
+5. **Navigation.** Everything is chosen from the left column. Liked Songs and Search stay loaded, so switching back keeps your place and your search. Search results that are playlists open in the middle like any other playlist.
 6. **Progress bar** can be dragged to jump within a song. It has a large invisible touch area.
 7. **Messages** appear in a box above the Now Playing bar with an OK button, written in plain English (not Premium, unsupported browser, connection lost, song unavailable).
-8. **Sign out** sits at the very bottom of Home, out of the way, so it is hard to tap by accident.
+8. **Sign out** sits at the very bottom of the left column, out of the way, so it is hard to tap by accident.
 9. **Lock screen and headphone controls** are wired up through the Media Session API where the phone supports it.
 10. **Premium detection** relies on the player and the play endpoint. Spotify removed the `product` field from the profile endpoint in February 2026, so the app cannot check the plan in advance.
 11. **Service worker** caches only the app's own files so it opens fast. Spotify data, the Spotify player script and album art always come from the network.
@@ -142,7 +142,7 @@ Sign in once; the app stays signed in after that.
 13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played).
 14. **Opening the app takes over playback.** On `ready` the app transfers playback to itself, as specified, so music playing on another device pauses when the app opens.
 15. **Player name.** The spec named the player "Simple Player"; it is now "Scale" to match the app, so that is what shows in Spotify's device list.
-16. **Logo.** The dragon logo is kept as the original in `branding/logo-source.webp`. `npm run icons` (Python 3 with Pillow) draws it in sumi ink for the sign-in screen, the header, the home-screen icons, the favicon and a faint watermark on the page.
+16. **Logo.** The dragon logo is kept as the original in `branding/logo-source.webp`. `npm run icons` (Python 3 with Pillow) draws it in sumi ink for the sign-in screen, the header, the home-screen icons and a faint watermark on the page. The browser-tab icon is a vermilion seal with the dragon cut out in paper colour, so it stands out among other tabs; `favicon.ico` carries 16, 32 and 48px versions, and the links use `?v=seal` so browsers drop the old cached icon.
 17. **No artwork, ever.** Album art, playlist covers and album names are never shown. The app's data types do not even include those fields, so they cannot appear by accident. The phone's lock screen also gets only the song title and artist, with no artwork.
 
 ## Troubleshooting
