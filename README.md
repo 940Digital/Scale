@@ -1,0 +1,150 @@
+# Simple Player
+
+A minimal, distraction-free Spotify player for one person. It shows only three things:
+
+1. **Home**: your Liked Songs, then your playlists.
+2. **Search**: one box; results are songs and playlists only.
+3. **Now Playing bar** at the bottom: cover art, song, artist, play/pause, previous, next and a progress bar.
+
+No podcasts, audiobooks, "Made for you", feeds, friend activity, ads or upsells. Dark, high-contrast theme, large text (18px minimum) and large buttons (44px minimum). It can be added to a phone's home screen like an app.
+
+Built with Vite, React and TypeScript. It is a static site with no server and no client secret.
+
+---
+
+## What you need
+
+- A **Spotify Premium** account for the person who will listen. Spotify's player only streams on Premium; mobile-only Premium plans are excluded by Spotify.
+- The person who creates the Spotify app (below) must **also** have Premium. Spotify requires this for apps in Development Mode since February 2026.
+- Node.js 20 or newer for local development.
+
+## 1. Create the Spotify app
+
+1. Go to <https://developer.spotify.com/dashboard> and log in.
+2. Click **Create app**.
+3. Fill in a name (for example "Simple Player") and a short description.
+4. Under **Redirect URIs**, add:
+   - `http://127.0.0.1:5173/callback` (for running it on your computer)
+   - `https://YOUR-VERCEL-DOMAIN/callback` (add this after you deploy, see step 5)
+
+   Spotify does not accept `localhost`; use `127.0.0.1` exactly as shown.
+5. Under **Which API/SDKs are you planning to use?**, tick **Web API** and **Web Playback SDK**.
+6. Accept the terms and click **Save**.
+7. Open the app's **Settings** and copy the **Client ID**. You will not need the Client Secret.
+
+## 2. Add the listener's Spotify account
+
+New Spotify apps are in Development Mode, which only allows people you list.
+
+1. In the app's dashboard, open **User Management** (shown as **Users** in some versions of the dashboard).
+2. Add the listener's name and the **email address of their Spotify account**.
+3. Save. (Development Mode allows up to 5 users.)
+
+If this step is skipped, sign-in works but Spotify answers every request with an error.
+
+## 3. Set the environment variables
+
+Copy `.env.example` to `.env.local` and fill it in:
+
+```
+VITE_SPOTIFY_CLIENT_ID=paste_the_client_id_here
+VITE_SPOTIFY_REDIRECT_URI=http://127.0.0.1:5173/callback
+```
+
+`VITE_SPOTIFY_REDIRECT_URI` is optional locally; it defaults to `http://127.0.0.1:5173/callback`. It must match a Redirect URI in the dashboard character for character.
+
+## 4. Run it locally
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Open <http://127.0.0.1:5173> (use this address, not `localhost`, or sign-in will fail). Click **Sign in with Spotify**.
+
+Other commands:
+
+```bash
+npm test
+```
+
+```bash
+npm run build
+```
+
+`npm run icons` regenerates the app icons in `public/icons/`.
+
+## 5. Deploy to Vercel
+
+1. Push this repository to GitHub.
+2. In Vercel, click **Add New > Project** and import the repository. Vercel detects Vite automatically (build command `npm run build`, output folder `dist`).
+3. Under **Environment Variables**, add:
+   - `VITE_SPOTIFY_CLIENT_ID` = your Client ID
+   - `VITE_SPOTIFY_REDIRECT_URI` = `https://YOUR-VERCEL-DOMAIN/callback`
+4. Deploy.
+5. Back in the Spotify dashboard, add `https://YOUR-VERCEL-DOMAIN/callback` to **Redirect URIs** and save.
+6. If you change an environment variable later, redeploy. Vite bakes these values into the build.
+
+`vercel.json` sends every path (including `/callback`) to the app.
+
+If the project has Vercel's **Deployment Protection** turned on, the listener will hit a Vercel login page. Turn it off for Production, or give them the production domain.
+
+## 6. Put it on the phone's home screen
+
+- **iPhone (Safari):** open the site, tap the **Share** button, then **Add to Home Screen**.
+- **Android (Chrome):** open the site, tap the **⋮** menu, then **Install app** or **Add to Home screen**.
+
+Sign in once; the app stays signed in after that.
+
+---
+
+## How it works
+
+| Piece | File |
+| --- | --- |
+| PKCE helpers (verifier, S256 challenge) | `src/auth/pkce.ts` |
+| Token parsing, expiry checks, storage, request builders | `src/auth/tokens.ts` |
+| Login redirect, callback, auto refresh, sign out | `src/auth/session.ts` |
+| Spotify Web API calls | `src/api/spotify.ts` |
+| Web Playback SDK player ("Simple Player") | `src/player/PlayerProvider.tsx` |
+| Screens | `src/components/Home.tsx`, `Search.tsx`, `NowPlayingBar.tsx` |
+| PWA | `public/manifest.webmanifest`, `public/sw.js` |
+
+**Sign-in.** Authorization Code flow with PKCE. The app creates a random verifier, sends its SHA-256 challenge to Spotify, and exchanges the returned code using the verifier. No client secret exists anywhere in the app. Tokens are stored in `localStorage`.
+
+**Staying signed in.** The access token is refreshed 5 minutes before it expires, on a timer and also whenever the app comes back to the foreground (phones pause timers in the background). Every API call also checks the expiry first, and a `401` triggers one forced refresh and a retry. If a refresh fails, tokens are cleared and the sign-in screen appears with "You were signed out. Please sign in again."
+
+**Playback.** The app loads `https://sdk.scdn.co/spotify-player.js` and creates a `Spotify.Player` named "Simple Player" whose `getOAuthToken` always hands back a fresh token. On `ready` it transfers playback to that device. Songs start with `PUT /v1/me/player/play` using `uris` (liked songs, search songs) or `context_uri` (playlists).
+
+**Not Premium.** Spotify reports this through the player's `account_error` event or a `PREMIUM_REQUIRED` error from the play endpoint. Either one shows: "This player only works with Spotify Premium. This account can't play music here, but you can still listen in the regular Spotify app."
+
+**Tests.** `npm test` runs Vitest on the auth helpers: PKCE output (checked against the RFC 7636 example), token parsing, expiry math, storage, request builders, refresh de-duplication, sign-out on refresh failure, and callback state checking.
+
+---
+
+## Choices made where the spec was silent
+
+1. **Tapping a playlist plays it.** There is no separate playlist page, because the spec allows only three screens. Since February 2026 Spotify also only returns the song list for playlists the user owns, so a song list would be empty for followed playlists anyway. Playback uses the playlist itself (`context_uri`), so it works for every playlist.
+2. **"Hide songs" button on Liked Songs.** Liked Songs load first as you scroll, and playlists continue after the last liked song. Someone with thousands of liked songs could never reach their playlists, so the Liked Songs heading has a Hide/Show button. Hiding it brings the playlists straight up.
+3. **Continuing through Liked Songs and search results.** Spotify has no public way to play "Liked Songs" as a whole, so the app sends a list of songs: up to 50 before the tapped song and 250 after it, from what has loaded so far. Previous/next work within that list.
+4. **Search** runs automatically 0.45 seconds after you stop typing, and also on Enter (which also closes the phone keyboard). Spotify now caps search at 10 results per request, so each result list has a **Show more** button.
+5. **Navigation.** Two large buttons at the top, Home and Search. Both screens stay loaded, so switching keeps your place and your search.
+6. **Progress bar** can be dragged to jump within a song. It has a large invisible touch area.
+7. **Messages** appear in a box above the Now Playing bar with an OK button, written in plain English (not Premium, unsupported browser, connection lost, song unavailable).
+8. **Sign out** sits at the very bottom of Home, out of the way, so it is hard to tap by accident.
+9. **Lock screen and headphone controls** are wired up through the Media Session API where the phone supports it.
+10. **Premium detection** relies on the player and the play endpoint. Spotify removed the `product` field from the profile endpoint in February 2026, so the app cannot check the plan in advance.
+11. **Service worker** caches only the app's own files so it opens fast. Spotify data, the Spotify player script and album art always come from the network.
+12. **Colors.** Spotify's black-and-green dark theme, with blue `#3194E0` in place of green. Blue buttons use black icons and labels, because white on that blue fails contrast.
+13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played).
+14. **Opening the app takes over playback.** On `ready` the app transfers playback to itself, as specified, so music playing on another device pauses when the app opens.
+
+## Troubleshooting
+
+- **"INVALID_CLIENT: Invalid redirect URI"**: the Redirect URI in the dashboard must match `VITE_SPOTIFY_REDIRECT_URI` exactly, including `http` vs `https` and the `/callback` path.
+- **Sign-in works, then nothing loads (403 errors)**: the listener's Spotify email is missing under User Management, or the app owner's account is not Premium.
+- **iPhone plays nothing after opening**: tap a song or the play button. iOS only allows audio to start after a tap.
+- **Browser ad or privacy blockers** can block the Spotify player script. Try with them turned off.
