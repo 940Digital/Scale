@@ -107,17 +107,17 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
           </section>
 
           {queued.length > 0 && (
-            <>
-              <div className="side-head upnext__head">
-                <span>Your queue</span>
+            <section className="upnext__queue" aria-label="Your queue">
+              <div className="upnext__queue-head">
+                <span className="upnext__queue-title">Your queue</span>
                 <span className="upnext__note">Plays first</span>
               </div>
-              <ol className="contents upnext__list" aria-label="Your queue">
+              <ol className="contents upnext__list">
                 {queued.map((t, i) => (
                   <TrackRow key={`q-${t.uri}-${i}`} track={t} index={i} isCurrent={false} onPlay={playQueued} />
                 ))}
               </ol>
-            </>
+            </section>
           )}
 
           <div className="side-head upnext__head">
