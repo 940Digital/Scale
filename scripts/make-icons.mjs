@@ -1,10 +1,25 @@
-// Generates the PNG app icons (no dependencies): black square, blue circle, black play triangle.
+// Generates PLACEHOLDER PNG app icons (no dependencies) until the real Scale logo is added:
+// warm black square, flame-gradient circle, black play triangle.
 // Run with: npm run icons
 import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
-const BLUE = [0x31, 0x94, 0xe0];
+const BG = [0x0b, 0x09, 0x07];
 const BLACK = [0, 0, 0];
+// Flame gradient, top-left to bottom-right: amber, orange, ember red.
+const STOPS = [[0, [0xff, 0xc9, 0x3c]], [0.55, [0xff, 0x8a, 0x1e]], [1, [0xf2, 0x50, 0x1d]]];
+function flame(x, y) {
+  const t = Math.min(1, Math.max(0, (x + y - 0.3) / 1.4));
+  for (let i = 1; i < STOPS.length; i++) {
+    const [t1, c1] = STOPS[i];
+    const [t0, c0] = STOPS[i - 1];
+    if (t <= t1) {
+      const k = (t - t0) / (t1 - t0);
+      return c0.map((v, j) => v + (c1[j] - v) * k);
+    }
+  }
+  return STOPS[STOPS.length - 1][1];
+}
 
 function crc32(buf) {
   let c, crc = 0xffffffff;
@@ -72,8 +87,8 @@ function design({ circle, roundedBg }) {
       if (dx * dx + dy * dy > r * r) return [0, 0, 0, 0];
     }
     const d = Math.hypot(x - 0.5, y - 0.5);
-    if (d <= circle) return inTriangle(x, y, circle / 0.344) ? [...BLACK, 1] : [...BLUE, 1];
-    return [...BLACK, 1];
+    if (d <= circle) return inTriangle(x, y, circle / 0.344) ? [...BLACK, 1] : [...flame(x, y), 1];
+    return [...BG, 1];
   };
 }
 

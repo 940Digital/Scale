@@ -8,7 +8,7 @@ export function SignIn({ message }: { message?: string }) {
   if (!CLIENT_ID) {
     return (
       <main className="center">
-        <h1>Simple Player</h1>
+        <h1 className="wordmark">Scale</h1>
         <p>This player isn't set up yet.</p>
         <p className="muted">
           Setup step missing: add <code>VITE_SPOTIFY_CLIENT_ID</code> to the environment and rebuild. See the README.
@@ -19,7 +19,7 @@ export function SignIn({ message }: { message?: string }) {
 
   return (
     <main className="center">
-      <h1>Simple Player</h1>
+      <h1 className="wordmark">Scale</h1>
       <p>Sign in with your Spotify account to play your music.</p>
       {message && (
         <p className="notice notice--error" role="alert">

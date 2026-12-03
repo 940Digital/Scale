@@ -1,6 +1,6 @@
-# Simple Player
+# Scale
 
-A minimal, distraction-free Spotify player for one person. It shows only three things:
+A minimal, distraction-free Spotify player for one person, with a dragon theme: black scales with amber and flame highlights. It shows only three things:
 
 1. **Home**: your Liked Songs, then your playlists.
 2. **Search**: one box; results are songs and playlists only.
@@ -22,7 +22,7 @@ Built with Vite, React and TypeScript. It is a static site with no server and no
 
 1. Go to <https://developer.spotify.com/dashboard> and log in.
 2. Click **Create app**.
-3. Fill in a name (for example "Simple Player") and a short description.
+3. Fill in a name (for example "Scale") and a short description.
 4. Under **Redirect URIs**, add:
    - `http://127.0.0.1:5173/callback` (for running it on your computer)
    - `https://YOUR-VERCEL-DOMAIN/callback` (add this after you deploy, see step 5)
@@ -109,7 +109,7 @@ Sign in once; the app stays signed in after that.
 | Token parsing, expiry checks, storage, request builders | `src/auth/tokens.ts` |
 | Login redirect, callback, auto refresh, sign out | `src/auth/session.ts` |
 | Spotify Web API calls | `src/api/spotify.ts` |
-| Web Playback SDK player ("Simple Player") | `src/player/PlayerProvider.tsx` |
+| Web Playback SDK player ("Scale") | `src/player/PlayerProvider.tsx` |
 | Screens | `src/components/Home.tsx`, `Search.tsx`, `NowPlayingBar.tsx` |
 | PWA | `public/manifest.webmanifest`, `public/sw.js` |
 
@@ -117,7 +117,7 @@ Sign in once; the app stays signed in after that.
 
 **Staying signed in.** The access token is refreshed 5 minutes before it expires, on a timer and also whenever the app comes back to the foreground (phones pause timers in the background). Every API call also checks the expiry first, and a `401` triggers one forced refresh and a retry. If a refresh fails, tokens are cleared and the sign-in screen appears with "You were signed out. Please sign in again."
 
-**Playback.** The app loads `https://sdk.scdn.co/spotify-player.js` and creates a `Spotify.Player` named "Simple Player" whose `getOAuthToken` always hands back a fresh token. On `ready` it transfers playback to that device. Songs start with `PUT /v1/me/player/play` using `uris` (liked songs, search songs) or `context_uri` (playlists).
+**Playback.** The app loads `https://sdk.scdn.co/spotify-player.js` and creates a `Spotify.Player` named "Scale" whose `getOAuthToken` always hands back a fresh token. On `ready` it transfers playback to that device. Songs start with `PUT /v1/me/player/play` using `uris` (liked songs, search songs) or `context_uri` (playlists).
 
 **Not Premium.** Spotify reports this through the player's `account_error` event or a `PREMIUM_REQUIRED` error from the play endpoint. Either one shows: "This player only works with Spotify Premium. This account can't play music here, but you can still listen in the regular Spotify app."
 
@@ -138,9 +138,11 @@ Sign in once; the app stays signed in after that.
 9. **Lock screen and headphone controls** are wired up through the Media Session API where the phone supports it.
 10. **Premium detection** relies on the player and the play endpoint. Spotify removed the `product` field from the profile endpoint in February 2026, so the app cannot check the plan in advance.
 11. **Service worker** caches only the app's own files so it opens fast. Spotify data, the Spotify player script and album art always come from the network.
-12. **Colors.** Spotify's black-and-green dark theme, with blue `#3194E0` in place of green. Blue buttons use black icons and labels, because white on that blue fails contrast.
+12. **Colors.** A dragon theme: warm black with a faint scale pattern, amber `#FFB020` for highlights, and an amber-to-flame gradient on the main buttons and the progress bar. Amber and flame fills always use black icons and labels, which keeps contrast above 5:1.
 13. **Scopes.** Every scope in the spec is requested, including ones the app does not use yet (email, recently played).
 14. **Opening the app takes over playback.** On `ready` the app transfers playback to itself, as specified, so music playing on another device pauses when the app opens.
+15. **Player name.** The spec named the player "Simple Player"; it is now "Scale" to match the app, so that is what shows in Spotify's device list.
+16. **Icons are placeholders** (a flame-colored play button) until the real logo is added. `npm run icons` rebuilds them.
 
 ## Troubleshooting
 

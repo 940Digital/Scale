@@ -1,17 +1,24 @@
-/* Dark, high-contrast theme. Spotify's black-and-green scheme with 940Digital blue in place of green.
-   Blue fills always carry black labels: white on #3194E0 fails contrast. */
+/* Dragon theme: warm black scales with amber and flame highlights.
+   Amber and flame fills always carry black labels (5.9:1 or better). */
 :root {
-  --bg: #000000;
-  --bg-main: #121212;
-  --surface: #1f1f1f;
-  --surface-hi: #2a2a2a;
-  --line: #333333;
-  --text: #ffffff;
-  --text-2: #b3b3b3; /* 9:1 on #121212 */
-  --accent: #3194e0; /* 940Digital blue, 5.7:1 on #121212 */
-  --accent-hi: #5aaaf0;
+  --bg: #0b0907;
+  --bg-main: #15110e;
+  --surface: #201a16;
+  --surface-hi: #2c241e;
+  --line: #3d322a;
+  --text: #fff7ec;
+  --text-2: #c8b9a8; /* 9.7:1 on --bg-main */
+  --accent: #ffb020; /* amber, 10:1 on --bg-main */
+  --accent-hi: #ffc552;
   --on-accent: #000000;
-  --danger-bg: #3a1518;
+  --flame: linear-gradient(135deg, #ffc93c 0%, #ff8a1e 55%, #f2501d 100%);
+  --flame-h: linear-gradient(90deg, #ffc93c, #ff8a1e 60%, #f2501d);
+  --ember-glow: 0 0 22px rgba(255, 122, 26, 0.4);
+  --scale-line: rgba(255, 150, 40, 0.09);
+  --scales:
+    radial-gradient(circle at 50% 100%, transparent 13px, var(--scale-line) 14px, var(--scale-line) 15px, transparent 16px) 0 0 / 30px 15px,
+    radial-gradient(circle at 50% 100%, transparent 13px, var(--scale-line) 14px, var(--scale-line) 15px, transparent 16px) 15px 7.5px / 30px 15px;
+  --danger-bg: #3a1214;
   --danger-line: #ff6b6b;
   --radius: 10px;
   --tap: 48px;
@@ -94,13 +101,12 @@ button:disabled {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--scales), var(--bg);
 }
 
 .top {
   flex: none;
   padding: max(8px, env(safe-area-inset-top)) 12px 8px;
-  background: var(--bg);
 }
 
 .tabs {
@@ -126,9 +132,10 @@ button:disabled {
 }
 
 .tab[aria-current='page'] {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--flame) border-box;
+  border-color: transparent;
   color: var(--on-accent);
+  box-shadow: var(--ember-glow);
 }
 
 .main {
@@ -156,7 +163,21 @@ button:disabled {
   gap: 16px;
   padding: 24px;
   text-align: center;
-  background: var(--bg-main);
+  background:
+    radial-gradient(ellipse 120% 45% at 50% 110%, rgba(242, 80, 29, 0.28), transparent 70%),
+    var(--scales),
+    var(--bg);
+}
+
+.wordmark {
+  font-size: 64px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--flame);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .center p {
@@ -187,13 +208,14 @@ button:disabled {
 }
 
 .btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--flame) border-box;
+  border-color: transparent;
   color: var(--on-accent);
+  box-shadow: var(--ember-glow);
 }
 
 .btn--primary:active {
-  background: var(--accent-hi);
+  filter: brightness(1.1);
 }
 
 .btn--large {
@@ -334,7 +356,7 @@ button:disabled {
 }
 
 .search-form input::placeholder {
-  color: #9a9a9a; /* 6.5:1 on #1f1f1f */
+  color: #a3958a; /* 6.3:1 on --surface */
 }
 
 .search-form input:focus-visible {
@@ -376,13 +398,23 @@ button:disabled {
 /* ---------- Now Playing bar ---------- */
 
 .bar {
+  position: relative;
   flex: none;
   display: grid;
   grid-template-columns: 1fr;
   gap: 6px;
   padding: 10px 14px max(10px, env(safe-area-inset-bottom));
   background: var(--bg);
-  border-top: 1px solid var(--line);
+}
+
+/* Thin flame line along the top of the bar. */
+.bar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--flame-h);
+  opacity: 0.85;
 }
 
 .bar__info {
@@ -459,19 +491,19 @@ button:disabled {
 .progress::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 3px;
-  background: linear-gradient(to right, var(--accent) var(--pct), #4d4d4d var(--pct));
+  background: var(--flame-h) no-repeat 0 0 / var(--pct) 100%, #4a3f38;
 }
 
 .progress::-moz-range-track {
   height: 6px;
   border-radius: 3px;
-  background: #4d4d4d;
+  background: #4a3f38;
 }
 
 .progress::-moz-range-progress {
   height: 6px;
   border-radius: 3px;
-  background: var(--accent);
+  background: var(--flame-h);
 }
 
 .progress::-webkit-slider-thumb {
@@ -493,7 +525,7 @@ button:disabled {
 }
 
 .progress:disabled::-webkit-slider-thumb {
-  background: #4d4d4d;
+  background: #4a3f38;
 }
 
 .bar__controls {
@@ -521,21 +553,23 @@ button:disabled {
 .ctrl--main {
   width: 64px;
   height: 64px;
-  background: var(--accent);
+  background: var(--flame);
   color: var(--on-accent);
+  box-shadow: var(--ember-glow);
 }
 
 .ctrl--main:active {
-  background: var(--accent-hi);
+  filter: brightness(1.1);
 }
 
 .ctrl:disabled {
-  color: #5c5c5c;
+  color: #6a5d52;
   background: transparent;
 }
 
 .ctrl--main:disabled {
   background: var(--surface-hi);
+  box-shadow: none;
 }
 
 /* Wider screens: info, controls and progress on one tidy two-row layout. */
