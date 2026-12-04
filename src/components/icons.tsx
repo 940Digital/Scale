@@ -120,4 +120,13 @@ export const SpeakerIcon = ({ size = 24 }: P) =>
       <path d="M12 6.5h.01" />
     </>,
   );
+export const HeadphonesIcon = ({ size = 24 }: P) =>
+  strokeSvg(
+    size,
+    <>
+      <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+      <rect x="3.5" y="14" width="4" height="6.5" rx="1.5" />
+      <rect x="16.5" y="14" width="4" height="6.5" rx="1.5" />
+    </>,
+  );
 export const CheckIcon = ({ size = 24 }: P) => strokeSvg(size, <path d="M5 12.5l4.5 4.5L19 7.5" />);

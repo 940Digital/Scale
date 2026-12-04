@@ -13,6 +13,7 @@ import {
   setShuffle,
   skipNext,
   skipPrevious,
+  getDevices,
   startPlayback,
   transferPlayback,
   type Device,
@@ -33,6 +34,7 @@ import {
   type QueuedEntry,
 } from './userQueue';
 import { explicitStatus, isExplicit, withoutExplicit } from './explicit';
+import { onOutputChange } from './audioOutput';
 
 export const MESSAGES = {
   premium:
@@ -103,6 +105,11 @@ interface PlayerContextValue {
   thisDeviceId: string | null;
   /** Moves the music to another device, or back to this browser. */
   switchDevice: (device: Device) => void;
+  /**
+   * While the music plays here: the name of another device with the Spotify app open (the Spotify app
+   * on this computer shows up as the computer's name). That app can take the headphone buttons.
+   */
+  spotifyAppOpenOn: string | null;
 }
 
 /** Hand the next queued song to Spotify this long before the current song ends. */
@@ -112,6 +119,8 @@ const PLAYER_VOLUME = 0.8;
 const POLL_MS = 3000;
 const POLL_HIDDEN_MS = 15000;
 const DEVICE_KEY = 'broskify.device';
+/** While the music plays here and a Spotify app is open, check for it and take the buttons back this often. */
+const APP_CHECK_MS = 20000;
 /** This tab's player id, kept across a reload so the old (now gone) player isn't mistaken for another device. */
 const OWN_DEVICE_KEY = 'broskify.ownDevice';
 
@@ -251,6 +260,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [spotifyAppOpenOn, setSpotifyAppOpenOn] = useState<string | null>(null);
+  const appOpen = useRef(false);
   const premiumBlocked = useRef(false);
   const previousOwnId = useRef(readOwnId());
   const [queueVersion, setQueueVersion] = useState(0);
@@ -305,8 +316,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const el = keepAlive.current;
     if (!el) return;
     if (!el.getAttribute('src')) el.src = KEEPALIVE_SRC;
-    el.play().catch(() => {});
+    el.play().catch(() => {
+      // Refused outside a tap (some phones): try again on her next tap anywhere.
+      const retry = () => {
+        if (localRef.current && !localRef.current.state.paused && el.paused) el.play().catch(() => {});
+      };
+      document.addEventListener('pointerdown', retry, { once: true, capture: true });
+    });
   }, []);
+
+  /**
+   * The computer or phone sends headphone and media-key presses to whichever app most recently
+   * started playing. The Spotify app, when open, keeps grabbing that spot (it shows what plays here),
+   * so the presses go to it instead of here. Stopping and restarting the inaudible loop makes this
+   * page the most recent one again.
+   */
+  const reclaimTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reclaimButtons = useCallback(() => {
+    const el = keepAlive.current;
+    const l = localRef.current;
+    if (!el || !l || l.state.paused) return;
+    clearTimeout(reclaimTimer.current);
+    if (!el.paused) {
+      keepAlivePausing.current = true;
+      el.pause();
+    }
+    reclaimTimer.current = setTimeout(() => {
+      const now = localRef.current;
+      if (!now || now.state.paused) return;
+      startKeepAlive();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    }, 150);
+  }, [startKeepAlive]);
+  useEffect(() => () => clearTimeout(reclaimTimer.current), []);
 
   const showError = useCallback((text: string) => setNotice({ kind: 'error', text }), []);
   const handleError = useCallback(
@@ -749,6 +791,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       listeningOn,
       thisDeviceId,
+      spotifyAppOpenOn: local ? spotifyAppOpenOn : null,
       switchDevice: (device) => {
         if (premiumBlocked.current) return showError(MESSAGES.premium);
         if (!device.id) return;
@@ -786,6 +829,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     remote,
     last,
     thisDeviceId,
+    spotifyAppOpenOn,
     status,
     notice,
     play,
@@ -1069,6 +1113,61 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     navigator.mediaSession.playbackState = currentTrack ? (paused ? 'paused' : 'playing') : 'none';
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUri, paused, elsewhere]);
+
+  // While the music plays here, look for a Spotify app open elsewhere (it shows up as a device). If
+  // there is one, keep taking the headphone buttons back from it.
+  const playingHere = local !== null && !local.state.paused;
+  useEffect(() => {
+    if (!playingHere) return;
+    let stop = false;
+    const check = () => {
+      getDevices()
+        .then((ds) => {
+          if (stop) return;
+          const app = ds.find(
+            (d) =>
+              d.id &&
+              d.id !== deviceRef.current &&
+              d.name !== PLAYER_NAME &&
+              !d.is_restricted &&
+              /^(computer|smartphone|tablet)$/i.test(d.type),
+          );
+          appOpen.current = !!app;
+          setSpotifyAppOpenOn(app?.name ?? null);
+          if (app) reclaimButtons();
+        })
+        .catch(() => {});
+    };
+    check();
+    const id = setInterval(check, APP_CHECK_MS);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
+  }, [playingHere, reclaimButtons]);
+
+  // Take the buttons back at the moments the Spotify app is likely to have grabbed them: a new song
+  // (it updates what it shows), and coming back to this page. Headphones being connected always counts:
+  // the computer picks an app for them afresh.
+  useEffect(() => {
+    if (appOpen.current) reclaimButtons();
+  }, [currentUri, reclaimButtons]);
+  useEffect(() => {
+    const maybe = () => {
+      if (appOpen.current && !document.hidden) reclaimButtons();
+    };
+    window.addEventListener('focus', maybe);
+    document.addEventListener('visibilitychange', maybe);
+    const off = onOutputChange(() => {
+      // Give the computer a moment to finish switching to the headphones.
+      setTimeout(reclaimButtons, 800);
+    });
+    return () => {
+      window.removeEventListener('focus', maybe);
+      document.removeEventListener('visibilitychange', maybe);
+      off();
+    };
+  }, [reclaimButtons]);
 
   // Lets the lock screen show the right time and accept scrubbing.
   const duration = playback?.duration ?? 0;

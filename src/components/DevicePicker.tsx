@@ -2,10 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { getDevices, type Device } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
-import { CheckIcon, ComputerIcon, PhoneIcon, SpeakerIcon } from './icons';
+import { useAudioOutput } from '../player/audioOutput';
+import { CheckIcon, ComputerIcon, HeadphonesIcon, PhoneIcon, SpeakerIcon } from './icons';
 
 function DeviceIcon({ type, size = 20 }: { type: string; size?: number }) {
   const t = type.toLowerCase();
+  if (t === 'headphones') return <HeadphonesIcon size={size} />;
   if (t === 'computer') return <ComputerIcon size={size} />;
   if (t === 'smartphone' || t === 'tablet') return <PhoneIcon size={size} />;
   return <SpeakerIcon size={size} />;
@@ -28,7 +30,8 @@ function typeWords(type: string): string {
  * Picking the Spotify app on the computer hands the headphone buttons to that app.
  */
 export function DevicePicker() {
-  const { listeningOn, thisDeviceId, switchDevice, status } = usePlayer();
+  const { listeningOn, thisDeviceId, switchDevice, status, spotifyAppOpenOn } = usePlayer();
+  const output = useAudioOutput();
   const [open, setOpen] = useState(false);
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -110,7 +113,9 @@ export function DevicePicker() {
   }, [open, close]);
 
   const here = !listeningOn || listeningOn.isThis;
-  const name = here ? 'This browser' : listeningOn.name;
+  // In this browser, name the headphones or speakers when the browser shares them.
+  const name = here ? (output.name ? `This browser · ${output.name}` : 'This browser') : listeningOn.name;
+  const hereIcon = output.isHeadphones ? 'Headphones' : 'Computer';
   const others = (devices ?? []).filter((d) => d.id && d.id !== thisDeviceId);
   const activeId = listeningOn?.id ?? (here ? thisDeviceId : null);
   const thisDevice: Device | null = thisDeviceId
@@ -133,7 +138,7 @@ export function DevicePicker() {
         aria-label={`Listening on ${name}. Change device`}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <DeviceIcon type={here ? 'Computer' : (listeningOn?.type ?? 'Computer')} size={20} />
+        <DeviceIcon type={here ? hereIcon : (listeningOn?.type ?? 'Computer')} size={20} />
         <span className="device-btn__text">
           <span className="device-btn__kicker">Listening on</span>
           <span className="device-btn__name">{name}</span>
@@ -151,11 +156,42 @@ export function DevicePicker() {
             <p className="device-menu__title">Play the music on</p>
             <DeviceItem
               device={thisDevice ?? { id: null, name: 'This browser', type: 'Computer', is_active: false, is_restricted: false }}
-              note={thisDevice ? 'Broskify' : status === 'error' ? "Can't play here" : 'Getting ready...'}
+              icon={hereIcon}
+              note={
+                !thisDevice
+                  ? status === 'error'
+                    ? "Can't play here"
+                    : 'Getting ready...'
+                  : output.name
+                    ? `Through ${output.name}`
+                    : 'Broskify'
+              }
+              activeNote={output.name ? `Now playing through ${output.name}` : undefined}
               active={!!listeningOn?.isThis}
               disabled={!thisDevice}
               onPick={pick}
             />
+            {output.canAsk && (
+              <button
+                type="button"
+                role="menuitem"
+                className="menu__item device-item"
+                onClick={() => {
+                  void output.ask();
+                }}
+              >
+                <span className="menu__icon device-item__icon">
+                  <HeadphonesIcon size={20} />
+                </span>
+                <span className="device-item__text">
+                  <span className="device-item__name">Show my headphones</span>
+                  <span className="device-item__note">
+                    Your browser asks about the microphone. That's only how it shares the headphones' name: Broskify never
+                    listens.
+                  </span>
+                </span>
+              </button>
+            )}
             {others.map((d) => (
               <DeviceItem
                 key={d.id}
@@ -166,6 +202,12 @@ export function DevicePicker() {
                 onPick={pick}
               />
             ))}
+            {spotifyAppOpenOn && listeningOn?.isThis && (
+              <p className="device-menu__hint device-menu__hint--warn">
+                The Spotify app is open on {spotifyAppOpenOn}. It can take over the headphone buttons, so Broskify keeps
+                taking them back. If they still don't work, quit the Spotify app.
+              </p>
+            )}
             {devices === null && !failed && <p className="device-menu__hint">Looking for your devices...</p>}
             {failed && <p className="device-menu__hint">Couldn't look for devices. Check your internet connection.</p>}
             {devices !== null && (
@@ -183,13 +225,18 @@ export function DevicePicker() {
 
 function DeviceItem({
   device,
+  icon,
   note,
+  activeNote = 'Now playing',
   active,
   disabled,
   onPick,
 }: {
   device: Device;
+  /** Overrides the icon picked from the device type. */
+  icon?: string;
   note: string;
+  activeNote?: string;
   active: boolean;
   disabled?: boolean;
   onPick: (d: Device) => void;
@@ -204,11 +251,11 @@ function DeviceItem({
       onClick={() => onPick(device)}
     >
       <span className="menu__icon device-item__icon">
-        <DeviceIcon type={device.type} />
+        <DeviceIcon type={icon ?? device.type} />
       </span>
       <span className="device-item__text">
         <span className="device-item__name">{device.name}</span>
-        <span className="device-item__note">{active ? 'Now playing' : note}</span>
+        <span className="device-item__note">{active ? activeNote : note}</span>
       </span>
       {active && (
         <span className="device-item__check">

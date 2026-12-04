@@ -1387,6 +1387,14 @@ button:disabled {
   white-space: normal;
 }
 
+.device-menu__hint--warn {
+  margin: 4px 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--shu);
+  background: rgba(179, 53, 29, 0.07);
+  color: var(--ink);
+}
+
 .device-item {
   min-height: 56px;
   white-space: normal;
