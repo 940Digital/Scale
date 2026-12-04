@@ -12,7 +12,7 @@ export interface DebugLine {
 
 const lines: DebugLine[] = [];
 const listeners = new Set<() => void>();
-const MAX = 60;
+const MAX = 200;
 
 export function debugLog(text: string): void {
   if (!DEBUG) return;

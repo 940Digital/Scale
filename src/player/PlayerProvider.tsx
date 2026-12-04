@@ -35,7 +35,7 @@ import {
 } from './userQueue';
 import { explicitStatus, isExplicit, withoutExplicit } from './explicit';
 import { onOutputChange } from './audioOutput';
-import { debugLog } from './debugLog';
+import { DEBUG, debugLog } from './debugLog';
 
 export const MESSAGES = {
   premium:
@@ -461,6 +461,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         player.addListener('player_state_changed', (state) => {
           if (state) {
             const prev = localRef.current?.state;
+            // Every update, even ones that change nothing: shows whether the Spotify app's commands arrive.
+            if (DEBUG) {
+              const fresh = Date.now() - ownCommandAt.current < OWN_COMMAND_MS ? 'after Broskify command' : 'not from Broskify';
+              debugLog(`  update: ${state.paused ? 'paused' : 'playing'} at ${(state.position / 1000).toFixed(1)}s (${fresh})`);
+            }
             if (prev) {
               const now = Date.now();
               const ours = now - ownCommandAt.current < OWN_COMMAND_MS;
@@ -1054,7 +1059,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (localRef.current) void p()?.pause();
     };
     el?.addEventListener('pause', onSystemPause);
+    const onLoopPlay = () => debugLog('silent loop playing');
+    const onLoopPause = () => debugLog('silent loop paused');
+    if (DEBUG) {
+      el?.addEventListener('play', onLoopPlay);
+      el?.addEventListener('pause', onLoopPause);
+    }
     return () => {
+      el?.removeEventListener('play', onLoopPlay);
+      el?.removeEventListener('pause', onLoopPause);
       for (const [action] of handlers) {
         try {
           ms.setActionHandler(action, null);
@@ -1253,6 +1266,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener('focus', maybe);
     document.addEventListener('visibilitychange', maybe);
+    const onFocus = () => debugLog('Broskify window focused');
+    const onBlur = () => debugLog('Broskify window lost focus');
+    if (DEBUG) {
+      window.addEventListener('focus', onFocus);
+      window.addEventListener('blur', onBlur);
+    }
     const off = onOutputChange(() => {
       // Give the computer a moment to finish switching to the headphones.
       setTimeout(reclaimButtons, 800);
@@ -1260,6 +1279,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener('focus', maybe);
       document.removeEventListener('visibilitychange', maybe);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
       off();
     };
   }, [reclaimButtons]);
