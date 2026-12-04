@@ -1787,3 +1787,52 @@ button:disabled {
 .picker__inner.ask__inner {
   padding: 22px 22px 20px;
 }
+
+/* Only with ?debug in the address: a log of button presses for testing on real headphones. */
+.debug-panel {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 1000;
+  width: min(420px, calc(100vw - 16px));
+  max-height: 45vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: rgba(27, 24, 21, 0.92);
+  color: #efe7d8;
+  font: 12px/1.4 ui-monospace, Menlo, monospace;
+}
+
+.debug-panel__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(239, 231, 216, 0.25);
+}
+
+.debug-panel__bar strong {
+  flex: 1;
+}
+
+.debug-panel__bar button {
+  padding: 2px 8px;
+  border: 1px solid rgba(239, 231, 216, 0.5);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.debug-panel__list {
+  margin: 0;
+  padding: 6px 8px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.debug-panel__list span {
+  color: rgba(239, 231, 216, 0.6);
+}

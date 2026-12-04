@@ -3,6 +3,7 @@ import { getLikedSongs, getMe, getMyPlaylists, type Playlist } from './api/spoti
 import { session } from './auth/session';
 import { MenuIcon } from './components/icons';
 import { NowPlayingBar } from './components/NowPlayingBar';
+import { DebugPanel } from './components/DebugPanel';
 import { Search } from './components/Search';
 import { Sidebar, type View } from './components/Sidebar';
 import { SignIn } from './components/SignIn';
@@ -235,6 +236,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       )}
 
       <NowPlayingBar queueOpen={queueOpen} onToggleQueue={toggleQueue} />
+      <DebugPanel />
     </div>
     </SongActionsProvider>
   );

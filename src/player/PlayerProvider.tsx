@@ -35,6 +35,7 @@ import {
 } from './userQueue';
 import { explicitStatus, isExplicit, withoutExplicit } from './explicit';
 import { onOutputChange } from './audioOutput';
+import { debugLog } from './debugLog';
 
 export const MESSAGES = {
   premium:
@@ -121,6 +122,19 @@ const POLL_HIDDEN_MS = 15000;
 const DEVICE_KEY = 'broskify.device';
 /** While the music plays here and a Spotify app is open, check for it and take the buttons back this often. */
 const APP_CHECK_MS = 20000;
+/**
+ * One headphone press can reach both the Spotify app and this page. The app passes it on to this
+ * player over the internet, then this page's own copy arrives and would undo it (pause, then play
+ * straight away). So while a Spotify app is open, a press waits this long to see whether the app has
+ * already done it.
+ */
+const PRESS_SETTLE_MS = 900;
+/** A change from elsewhere this close to a press counts as that press. */
+const PRESS_MATCH_MS = 1500;
+/** A change this soon after Broskify sent a command is Broskify's own. */
+const OWN_COMMAND_MS = 2000;
+
+type PressKind = 'play' | 'pause' | 'toggle' | 'next' | 'previous';
 /** This tab's player id, kept across a reload so the old (now gone) player isn't mistaken for another device. */
 const OWN_DEVICE_KEY = 'broskify.ownDevice';
 
@@ -262,6 +276,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [spotifyAppOpenOn, setSpotifyAppOpenOn] = useState<string | null>(null);
   const appOpen = useRef(false);
+  /** When this page last told the player to play, pause or skip. */
+  const ownCommandAt = useRef(0);
+  const markOwn = useCallback(() => {
+    ownCommandAt.current = Date.now();
+  }, []);
+  /** When the music last started or stopped, and the song last changed, and whether Broskify did it. */
+  const changes = useRef({ pausedAt: 0, pausedByUs: false, trackAt: 0, trackByUs: false });
   const premiumBlocked = useRef(false);
   const previousOwnId = useRef(readOwnId());
   const [queueVersion, setQueueVersion] = useState(0);
@@ -337,6 +358,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const l = localRef.current;
     if (!el || !l || l.state.paused) return;
     clearTimeout(reclaimTimer.current);
+    debugLog('taking the buttons back from the Spotify app');
     if (!el.paused) {
       keepAlivePausing.current = true;
       el.pause();
@@ -438,6 +460,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         });
         player.addListener('player_state_changed', (state) => {
           if (state) {
+            const prev = localRef.current?.state;
+            if (prev) {
+              const now = Date.now();
+              const ours = now - ownCommandAt.current < OWN_COMMAND_MS;
+              const who = ours ? 'Broskify' : 'from elsewhere';
+              if (prev.paused !== state.paused) {
+                changes.current.pausedAt = now;
+                changes.current.pausedByUs = ours;
+                debugLog(`player ${state.paused ? 'paused' : 'playing'} (${who})`);
+              }
+              const prevUri = prev.track_window.current_track?.uri;
+              const uri = state.track_window.current_track?.uri;
+              // A new song, or "previous" starting the same song again from the top.
+              const restarted = prevUri === uri && prev.position > state.position + 3000 && state.position < 3000;
+              if (prevUri !== uri || restarted) {
+                changes.current.trackAt = now;
+                changes.current.trackByUs = ours;
+                debugLog(`${restarted ? 'song restarted' : 'song changed'} (${who})`);
+              }
+            }
             setRemote(null);
             setLocal({ state, at: Date.now() });
             setLast(null);
@@ -547,6 +589,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       const deviceId = deviceRef.current;
       if (!deviceId) return setNotice({ kind: 'info', text: MESSAGES.starting });
+      ownCommandAt.current = Date.now();
       // Mobile browsers only allow audio after a tap; this must run inside the tap handler.
       playerRef.current?.activateElement().catch(() => {});
       startKeepAlive();
@@ -636,6 +679,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const explicitSkips = useRef<number[]>([]);
 
   const togglePlay = useCallback(() => {
+    markOwn();
     if (localRef.current) {
       playerRef.current?.activateElement().catch(() => {});
       if (localRef.current.state.paused) startKeepAlive();
@@ -654,10 +698,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     // Nothing is playing anywhere: start the last song again here.
     resumeHere();
-  }, [startKeepAlive, showError, patchState, command, resumeHere]);
+  }, [startKeepAlive, showError, patchState, command, resumeHere, markOwn]);
 
   const next = useCallback(() => {
     lastSkip.current = { dir: 'next', at: Date.now() };
+    markOwn();
     // Her queue comes first: make sure Spotify has the next queued song before skipping.
     void feedHead().then(() =>
       command(
@@ -665,15 +710,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         (id) => skipNext(id),
       ),
     );
-  }, [feedHead, command]);
+  }, [feedHead, command, markOwn]);
 
   const previous = useCallback(() => {
     lastSkip.current = { dir: 'prev', at: Date.now() };
+    markOwn();
     command(
       (p) => p.previousTrack(),
       (id) => skipPrevious(id),
     );
-  }, [command]);
+  }, [command, markOwn]);
 
   const value = useMemo<PlayerContextValue>(() => {
     const playback = local?.state ?? remote?.state ?? last;
@@ -867,21 +913,83 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Shift + Right / Left arrow to skip, the same keys the Spotify app uses.
   const latest = useRef(value);
   latest.current = value;
+
+  /**
+   * A play, pause or skip from headphones, media keys or the lock screen. While a Spotify app is open
+   * it may get the same press and pass it on to this player, so wait a moment and only act if it
+   * hasn't already been done.
+   */
+  const lastPress = useRef<{ kind: PressKind; at: number } | null>(null);
+  const press = useCallback(
+    (kind: PressKind, via: string) => {
+      const at = Date.now();
+      const skip = kind === 'next' || kind === 'previous';
+      const lp = lastPress.current;
+      // The same press can arrive twice here (as a key and as a media button): count it once.
+      if (lp && at - lp.at < 400 && (lp.kind === kind || (!skip && lp.kind !== 'next' && lp.kind !== 'previous'))) {
+        debugLog(`press ${kind} (${via}): same press twice, ignored`);
+        return;
+      }
+      lastPress.current = { kind, at };
+      const wait = appOpen.current && localRef.current ? PRESS_SETTLE_MS : 0;
+      debugLog(`press ${kind} (${via})${wait ? `, waiting ${wait} ms for the Spotify app` : ''}`);
+      setTimeout(() => {
+        const c = changes.current;
+        const doneElsewhere = skip
+          ? c.trackAt >= at - PRESS_MATCH_MS && !c.trackByUs
+          : c.pausedAt >= at - PRESS_MATCH_MS && !c.pausedByUs;
+        if (doneElsewhere) {
+          debugLog(`  ${kind}: already done by another app, so not repeated`);
+          return;
+        }
+        const v = latest.current;
+        const l = localRef.current;
+        const p = playerRef.current;
+        if (kind === 'next') return v.next();
+        if (kind === 'previous') return v.previous();
+        if (!l || !p) {
+          // Not playing here (idle, or on another device).
+          const playing = !!v.playback && !v.playback.paused;
+          if (kind === 'pause' && !playing) return;
+          if (kind === 'play' && playing) return;
+          if (!playing) startKeepAlive();
+          return v.togglePlay();
+        }
+        markOwn();
+        if (kind === 'pause') {
+          if (!l.state.paused) void p.pause();
+          return;
+        }
+        // A single "play/pause" press on headphones arrives as "play" when the computer thought the
+        // music was paused. If it is actually playing (and nothing else just started it), it meant pause.
+        if (!l.state.paused) {
+          debugLog(`  ${kind}: music is playing, so pausing`);
+          void p.pause();
+          return;
+        }
+        startKeepAlive();
+        void p.resume();
+      }, wait);
+    },
+    [startKeepAlive, markOwn],
+  );
+  const pressRef = useRef(press);
+  pressRef.current = press;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const v = latest.current;
       switch (e.key) {
         case 'MediaPlayPause':
-          v.togglePlay();
+          pressRef.current('toggle', 'media key');
           break;
         case 'MediaStop':
-          if (v.playback && !v.playback.paused) v.togglePlay();
+          pressRef.current('pause', 'media key');
           break;
         case 'MediaTrackNext':
-          v.next();
+          pressRef.current('next', 'media key');
           break;
         case 'MediaTrackPrevious':
-          v.previous();
+          pressRef.current('previous', 'media key');
           break;
         case ' ':
           // Space on a focused song would otherwise restart that song instead of pausing.
@@ -921,26 +1029,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const ms = navigator.mediaSession;
     const p = () => playerRef.current;
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
-      [
-        'play',
-        () => {
-          const l = localRef.current;
-          if (!l) {
-            // Spotify let this player go idle after a long pause: start the song again here.
-            startKeepAlive();
-            return latest.current.togglePlay();
-          }
-          // A single "play/pause" press on headphones arrives as "play" when the computer thought the
-          // music was paused. If it is actually playing, the press meant pause.
-          if (!l.state.paused) return void p()?.pause();
-          startKeepAlive();
-          void p()?.resume();
-        },
-      ],
-      ['pause', () => void p()?.pause()],
-      ['stop', () => void p()?.pause()],
-      ['nexttrack', () => latest.current.next()],
-      ['previoustrack', () => latest.current.previous()],
+      ['play', () => pressRef.current('play', 'headphones')],
+      ['pause', () => pressRef.current('pause', 'headphones')],
+      ['stop', () => pressRef.current('pause', 'headphones (stop)')],
+      ['nexttrack', () => pressRef.current('next', 'headphones')],
+      ['previoustrack', () => pressRef.current('previous', 'headphones')],
       ['seekto', (d) => { if (d.seekTime != null) latest.current.seek(Math.round(d.seekTime * 1000)); }],
     ];
     for (const [action, fn] of handlers) {
@@ -957,6 +1050,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         keepAlivePausing.current = false;
         return;
       }
+      debugLog('silent loop paused by the system (headphones removed?)');
       if (localRef.current) void p()?.pause();
     };
     el?.addEventListener('pause', onSystemPause);
@@ -1132,6 +1226,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               !d.is_restricted &&
               /^(computer|smartphone|tablet)$/i.test(d.type),
           );
+          if (appOpen.current !== !!app) debugLog(app ? `Spotify app found open on ${app.name}` : 'no Spotify app open');
           appOpen.current = !!app;
           setSpotifyAppOpenOn(app?.name ?? null);
           if (app) reclaimButtons();
