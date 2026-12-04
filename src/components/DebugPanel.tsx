@@ -16,12 +16,12 @@ export function DebugPanel() {
   return (
     <div className={`debug-panel${open ? '' : ' debug-panel--closed'}`}>
       <div className="debug-panel__bar">
-        <strong>Button log</strong>
+        <strong>Button log · build {__BUILD__}</strong>
         <button
           type="button"
           onClick={() => {
-            const text = debugLines()
-              .map((l) => `${clock(l.at)} ${l.text}`)
+            const text = [`build ${__BUILD__}`, ...debugLines()
+              .map((l) => `${clock(l.at)} ${l.text}`)]
               .join('\n');
             void navigator.clipboard?.writeText(text).catch(() => {});
           }}
