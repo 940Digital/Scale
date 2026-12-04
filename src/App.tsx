@@ -4,6 +4,7 @@ import { session } from './auth/session';
 import { MenuIcon } from './components/icons';
 import { NowPlayingBar } from './components/NowPlayingBar';
 import { DebugPanel } from './components/DebugPanel';
+import { DragProvider } from './components/DragDrop';
 import { Search } from './components/Search';
 import { Sidebar, type View } from './components/Sidebar';
 import { SignIn } from './components/SignIn';
@@ -148,6 +149,18 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [drawerOpen]);
 
+  // While a song is dragged: holding it at the right edge opens Up next, at the left edge closes the
+  // Up next panel (when it covers the page) so the song can be dropped into the playlist behind it.
+  const onDragEdge = useCallback(
+    (side: 'left' | 'right') => {
+      if (side === 'right' && !queueOpen) {
+        setQueueOpen(true);
+        if (docked) localStorage.setItem(UPNEXT_KEY, '1');
+      } else if (side === 'left' && !docked && queueOpen) setQueueOpen(false);
+    },
+    [queueOpen, docked],
+  );
+
   const sidebarHidden = !wide && !drawerOpen;
 
   return (
@@ -161,6 +174,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       onPlaylistRenamed={onPlaylistRenamed}
       onPlaylistGone={onPlaylistGone}
     >
+    <DragProvider onEdge={onDragEdge}>
     <div className="app">
       <header className="masthead">
         {!wide && (
@@ -238,6 +252,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       <NowPlayingBar queueOpen={queueOpen} onToggleQueue={toggleQueue} />
       <DebugPanel />
     </div>
+    </DragProvider>
     </SongActionsProvider>
   );
 }

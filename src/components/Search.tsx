@@ -99,7 +99,7 @@ export function Search({ onOpenPlaylist }: { onOpenPlaylist: (p: Playlist) => vo
             </header>
             <ol className="contents">
               {tracks.items.map((t, i) => (
-                <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={playTrack} />
+                <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={playTrack} dragList="search" />
               ))}
             </ol>
             <ListStatus

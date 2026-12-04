@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getQueue, type Track } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
-import { nextUpFrom } from '../player/userQueue';
+import { isExplicit } from '../player/explicit';
+import { moveItem, nextUpFrom } from '../player/userQueue';
+import { useDropZone, type DragItem } from './DragDrop';
 import { ActionMenu, type Action } from './ActionMenu';
 import { AddToListIcon, CloseIcon, QueueIcon, ShuffleIcon } from './icons';
 import { useSongActions } from './SongActions';
@@ -13,7 +15,21 @@ import { TrackRow } from './TrackRow';
  * that slides in from the right on smaller ones.
  */
 export function UpNext({ open, docked, onClose }: { open: boolean; docked: boolean; onClose: () => void }) {
-  const { playback, shuffle, queueVersion, jumpTo, userQueue, reconcile, playQueued, shuffleQueue } = usePlayer();
+  const {
+    playback,
+    shuffle,
+    queueVersion,
+    jumpTo,
+    userQueue,
+    reconcile,
+    playQueued,
+    shuffleQueue,
+    insertQueued,
+    moveQueued,
+    removeQueued,
+    replaceNextUp,
+    listeningOn,
+  } = usePlayer();
   const { pickPlaylistForQueue, createPlaylistFromQueue, toast } = useSongActions();
   const track = playback?.track_window.current_track ?? null;
   const currentUri = track?.uri;
@@ -83,6 +99,61 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
     [jumpTo],
   );
 
+  /**
+   * Changes Next up the way a drag asked. It shows straight away; Spotify catches up a moment later.
+   * `undo` runs if Spotify couldn't take it (for a song moved out of her queue, it goes back).
+   */
+  const editNextUp = (change: (list: Track[]) => Track[], undo?: () => void) => {
+    const before = upcomingRef.current;
+    const after = change(before);
+    if (after === before) return;
+    const wasShuffled = shuffle;
+    setItems(after);
+    void replaceNextUp(
+      before.map((t) => t.uri),
+      after.map((t) => t.uri),
+    ).then((ok) => {
+      if (!ok) {
+        undo?.();
+        toast("Next up didn't change. Please try again.");
+      } else if (wasShuffled) toast('Shuffle is off now, so Next up keeps your order.');
+    });
+  };
+
+  const queueFull = userQueue.length >= 1000;
+  // Her queue takes songs from anywhere; songs dragged in from Next up move rather than copy.
+  useDropZone('queue', {
+    accepts: (item) => !isExplicit(item.track) && (item.list === 'queue' || !queueFull),
+    drop: (item: DragItem, gap) => {
+      if (item.list === 'queue') {
+        if (item.entryId) moveQueued(item.entryId, gap);
+        return;
+      }
+      insertQueued([item.track], gap);
+      if (item.list === 'nextup') editNextUp((list) => [...list.slice(0, item.index), ...list.slice(item.index + 1)]);
+    },
+  });
+  // Next up needs the music on (paused is fine): Spotify can only change it while something plays.
+  const canEditNextUp = !!track && !!listeningOn;
+  useDropZone(canEditNextUp ? 'nextup' : null, {
+    accepts: (item) => !isExplicit(item.track),
+    drop: (item: DragItem, gap) => {
+      if (item.list === 'nextup') {
+        editNextUp((list) => moveItem(list, item.index, gap));
+        return;
+      }
+      const at = Math.min(gap, upcomingRef.current.length);
+      const insert = (list: Track[]) => [...list.slice(0, at), item.track, ...list.slice(at)];
+      if (item.list === 'queue' && item.entryId) {
+        const from = item.index;
+        removeQueued(item.entryId);
+        editNextUp(insert, () => insertQueued([item.track], from));
+        return;
+      }
+      editNextUp(insert);
+    },
+  });
+
   const queueActions: Action[] = [
     { key: 'add-playlist', label: 'Add a playlist', icon: <QueueIcon />, tone: 'queue', run: pickPlaylistForQueue },
   ];
@@ -136,7 +207,7 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
         </section>
       )}
 
-      <section className="upnext__queue" aria-label="Your queue">
+      <section className="upnext__queue" aria-label="Your queue" data-drop="queue">
         <div className="upnext__queue-head">
           <span className="upnext__queue-title">Your queue</span>
           {n > 0 && <span className="upnext__count">{`${n} ${n === 1 ? 'song' : 'songs'}`}</span>}
@@ -145,18 +216,27 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
         {n > 0 ? (
           <ol className="contents upnext__list">
             {queuedTracks.map((t, i) => (
-              <TrackRow key={userQueue[i].id} track={t} index={i} isCurrent={false} onPlay={playQueued} />
+              <TrackRow
+                key={userQueue[i].id}
+                track={t}
+                index={i}
+                isCurrent={false}
+                onPlay={playQueued}
+                dragList="queue"
+                dragId={userQueue[i].id}
+                dragLocked={i === 0 && userQueue[i].sentAt != null}
+              />
             ))}
           </ol>
         ) : (
           <p className="status upnext__empty">
-            Songs you add with Add to queue play here first. Use the ... button to add a whole playlist.
+            Songs you add with Add to queue, or drag here, play first. Use the ... button to add a whole playlist.
           </p>
         )}
       </section>
 
       {track ? (
-        <>
+        <section className="upnext__next" aria-label="Next up" data-drop={canEditNextUp ? 'nextup' : undefined}>
           <div className="side-head upnext__head">
             <span>Next up</span>
             {shuffle && <span className="upnext__badge">Shuffle is on</span>}
@@ -179,13 +259,20 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
             </p>
           )}
           {upcoming.length > 0 && (
-            <ol className="contents upnext__list" aria-label="Next up">
+            <ol className="contents upnext__list">
               {upcoming.map((t, i) => (
-                <TrackRow key={`n-${t.uri}-${i}`} track={t} index={i} isCurrent={false} onPlay={playUpcoming} />
+                <TrackRow
+                  key={`n-${t.uri}-${i}`}
+                  track={t}
+                  index={i}
+                  isCurrent={false}
+                  onPlay={playUpcoming}
+                  dragList="nextup"
+                />
               ))}
             </ol>
           )}
-        </>
+        </section>
       ) : (
         <p className="status upnext__idle">Nothing is playing yet. Tap any song to start.</p>
       )}

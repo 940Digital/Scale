@@ -9,12 +9,14 @@ import {
   isListingNotAllowed,
   playlistSongCount,
   removeFromPlaylist,
+  reorderPlaylist,
   type AlbumInfo,
   type Playlist,
   type Track,
 } from '../api/spotify';
 import { usePlayer } from '../player/PlayerProvider';
 import { ActionMenu, type Action } from './ActionMenu';
+import { useDropZone } from './DragDrop';
 import { BackIcon, PencilIcon, QueueIcon, TrashIcon } from './icons';
 import { useSongActions } from './SongActions';
 import { SongList } from './SongList';
@@ -71,8 +73,14 @@ function songs(n: number | null) {
 
 export function LikedView({ liked }: { liked: PagedList<Track> }) {
   const { playTracks } = usePlayer();
-  const { toggleLike, queueList } = useSongActions();
+  const { toggleLike, queueList, isLiked } = useSongActions();
   const uris = useMemo(() => liked.items.map((t) => t.uri), [liked.items]);
+  // A song dragged here from her queue or Next up is liked (it goes to the top, newest first).
+  useDropZone('liked', {
+    whole: true,
+    accepts: (item) => item.list !== 'liked' && isLiked(item.track.uri) !== true,
+    drop: (item) => toggleLike(item.track),
+  });
   const actions: Action[] = [
     { key: 'queue', label: 'Add to queue', icon: <QueueIcon />, tone: 'queue', run: () => queueList('Liked Songs', getLikedSongs) },
   ];
@@ -82,7 +90,7 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
     [toggleLike],
   );
   return (
-    <div className="screen">
+    <div className="screen" data-drop="liked">
       <ViewHeader
         kicker="Your library"
         title="Liked Songs"
@@ -96,6 +104,7 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
         list={liked}
         onPlay={play}
         context={context}
+        dragList="liked"
         emptyText="You have no liked songs yet."
         errorText="Your liked songs didn't load. Check your internet connection."
       />
@@ -144,7 +153,33 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
       run: () => deletePlaylist(playlist),
     });
   }
-  const { removeWhere, insertAt } = list;
+  const { removeWhere, insertAt, move } = list;
+  const listId = `playlist:${playlist.id}`;
+  // Her own playlists take songs dragged in from her queue or Next up, and their songs can be moved.
+  useDropZone(editable && !notAllowed ? listId : null, {
+    accepts: (item) => item.list === listId || item.list === 'queue' || item.list === 'nextup',
+    drop: (item, gap) => {
+      if (item.list === listId) {
+        const from = item.index;
+        if (gap === from || gap === from + 1) return;
+        move(from, gap);
+        const to = gap > from ? gap - 1 : gap;
+        reorderPlaylist(playlist.id, from, gap).catch((err) => {
+          move(to, from < to ? from : from + 1);
+          fail(err);
+        });
+        return;
+      }
+      const t = item.track;
+      insertAt(gap, t);
+      addToPlaylist(playlist.id, [t.uri], gap)
+        .then(() => toast(`Added "${t.name}" to ${playlist.name}.`))
+        .catch((err) => {
+          removeWhere((x) => x === t);
+          fail(err);
+        });
+    },
+  });
   const context = useMemo<RowContext | undefined>(
     () =>
       editable
@@ -175,7 +210,7 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
   );
 
   return (
-    <div className="screen">
+    <div className="screen" data-drop={editable && !notAllowed ? listId : undefined}>
       <ViewHeader
         kicker="Playlist"
         title={playlist.name}
@@ -195,6 +230,7 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
           list={list}
           onPlay={playAt}
           context={context}
+          dragList={listId}
           emptyText="This playlist has no songs yet."
           errorText="This playlist didn't load. Check your internet connection."
         />
@@ -245,6 +281,7 @@ export function AlbumView({ albumId, onBack }: { albumId: string; onBack?: () =>
         list={list}
         onPlay={playAt}
         context={context}
+        dragList={`album:${albumId}`}
         emptyText="This album has no songs."
         errorText="This album didn't load. Check your internet connection."
       />
@@ -274,6 +311,7 @@ export function ArtistView({ artist, onBack }: { artist: { id: string; name: str
         list={list}
         onPlay={playAt}
         context={context}
+        dragList={`artist:${artist.id}`}
         emptyText="No songs found for this artist."
         errorText="This artist's songs didn't load. Check your internet connection."
       />

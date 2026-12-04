@@ -4,6 +4,9 @@ import { session, SignedOutError } from '../auth/session';
 import {
   addToQueue,
   ApiError,
+  getAlbumSongs,
+  getAllSongs,
+  getPlaylistSongs,
   getPlayerState,
   getQueue,
   pausePlayback,
@@ -25,16 +28,20 @@ import {
 import {
   advanceQueue,
   appendToQueue,
+  insertIntoQueue,
   makeEntries,
+  moveInQueue,
   markSent,
   readQueue,
   reconcileQueue,
+  removeFromQueue,
   saveQueue,
   shuffleQueue,
   type QueuedEntry,
 } from './userQueue';
 import { explicitStatus, isExplicit, withoutExplicit } from './explicit';
 import { onOutputChange } from './audioOutput';
+import { hiddenTail, takeoverUris } from './nextUp';
 import { DEBUG, debugLog } from './debugLog';
 
 export const MESSAGES = {
@@ -83,6 +90,18 @@ interface PlayerContextValue {
   seek: (ms: number) => void;
   /** Adds songs to the end of her queue. Explicit songs are left out. */
   queueSongs: (tracks: Track[]) => void;
+  /** Puts songs into her queue at a gap (0 is the top), after a drag. Explicit songs are left out. */
+  insertQueued: (tracks: Track[], gap: number) => void;
+  /** Moves a queued song (by its entry id) to another gap in her queue. */
+  moveQueued: (id: string, gap: number) => void;
+  /** Takes a song out of her queue (when it is dragged into Next up). */
+  removeQueued: (id: string) => void;
+  /**
+   * Changes Next up: `before` is what Next up showed, `after` what she made it. Spotify can't edit
+   * its list, so the song playing starts again at the same spot with the new list behind it.
+   * Resolves false if it couldn't be done (nothing playing, the song changed meanwhile, an error).
+   */
+  replaceNextUp: (before: string[], after: string[]) => Promise<boolean>;
   /** Shuffles her queue (not the playlist). */
   shuffleQueue: () => void;
   shuffle: boolean;
@@ -781,6 +800,80 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     );
   }, [command, markOwn]);
 
+  const replaceNextUp = useCallback(
+    async (before: string[], after: string[]): Promise<boolean> => {
+      const live = localRef.current ?? remoteRef.current;
+      const current = live?.state.track_window.current_track?.uri;
+      const target = targetId();
+      if (!live || !current || !target) return false;
+      if (!localRef.current && remoteRef.current?.device.is_restricted) {
+        showError(MESSAGES.restricted);
+        return false;
+      }
+      // The whole list being played, so the songs after what Next up shows are kept.
+      const ctx = live.state.context?.uri ?? '';
+      let full: string[] | null = null;
+      if (!ctx) full = lastUris.current.includes(current) ? lastUris.current : null;
+      else {
+        const m = /^spotify:(playlist|album):([A-Za-z0-9]+)$/.exec(ctx);
+        if (m) {
+          const [, kind, id] = m;
+          full = await getAllSongs((off) => (kind === 'playlist' ? getPlaylistSongs(id, off) : getAlbumSongs(id, off)), 500)
+            .then((r) => r.songs.map((t) => t.uri))
+            .catch(() => null);
+        }
+      }
+      const tail = hiddenTail(current, before, full, !!live.state.shuffle);
+      const f = withoutExplicit(takeoverUris(current, after, tail), 0);
+      // Read the player again: the song may have moved on while the list loaded.
+      const now = localRef.current ?? remoteRef.current;
+      const s = now?.state;
+      if (!now || !s || s.track_window.current_track?.uri !== current || f.index !== 0) {
+        bumpQueue();
+        return false;
+      }
+      const paused = s.paused;
+      const position = Math.max(0, Math.round(s.position + (paused ? 0 : Date.now() - now.at)));
+      const here = !!localRef.current;
+      markOwn();
+      // Her order should stick, so Spotify's shuffle goes off.
+      if (s.shuffle) {
+        patchState((x) => ({ ...x, shuffle: false }));
+        await setShuffle(false, target).catch(() => {});
+      }
+      // Starting again while paused would play a moment of music; keep it silent here.
+      const muted = paused && here;
+      if (muted) await playerRef.current?.setVolume(0).catch(() => {});
+      lastUris.current = f.uris;
+      try {
+        markOwn();
+        await startPlayback(target, { uris: f.uris, offset: { position: 0 }, position_ms: position });
+      } catch (err) {
+        if (muted) void playerRef.current?.setVolume(PLAYER_VOLUME).catch(() => {});
+        handleError(err);
+        bumpQueue();
+        return false;
+      }
+      if (paused) {
+        await new Promise((r) => setTimeout(r, 400));
+        markOwn();
+        if (here) await playerRef.current?.pause().catch(() => {});
+        else await pausePlayback(target).catch(() => {});
+        // Back to the exact spot it was paused at.
+        if (here) await playerRef.current?.seek(position).catch(() => {});
+        else await seekTo(position, target).catch(() => {});
+        if (muted) {
+          await new Promise((r) => setTimeout(r, 200));
+          void playerRef.current?.setVolume(PLAYER_VOLUME).catch(() => {});
+        }
+      }
+      bumpQueue();
+      refreshSoon();
+      return true;
+    },
+    [targetId, showError, bumpQueue, markOwn, patchState, handleError, refreshSoon],
+  );
+
   const value = useMemo<PlayerContextValue>(() => {
     const playback = local?.state ?? remote?.state ?? last;
     const receivedAt = local ? local.at : remote ? remote.at : 0;
@@ -820,6 +913,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const ok = tracks.filter((t) => !isExplicit(t));
         if (ok.length) setUserQueue((q) => appendToQueue(q, makeEntries(ok, Date.now())));
       },
+      insertQueued: (tracks, gap) => {
+        const ok = tracks.filter((t) => !isExplicit(t));
+        if (ok.length) setUserQueue((q) => insertIntoQueue(q, makeEntries(ok, Date.now()), gap));
+      },
+      moveQueued: (id, gap) => setUserQueue((q) => moveInQueue(q, id, gap)),
+      removeQueued: (id) => setUserQueue((q) => removeFromQueue(q, id)),
+      replaceNextUp,
       shuffleQueue: () => setUserQueue((q) => shuffleQueue(q)),
       userQueue,
       reconcile: (apiUris) => setUserQueue((q) => reconcileQueue(q, apiUris, Date.now())),
@@ -957,6 +1057,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     startKeepAlive,
     resumeHere,
     setRemote,
+    replaceNextUp,
   ]);
 
   // The loop lives in the page while signed in, and is removed on sign-out.

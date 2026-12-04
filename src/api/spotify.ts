@@ -303,6 +303,14 @@ export function addToPlaylist(playlistId: string, uris: string[], position?: num
   });
 }
 
+/** Moves one song inside a playlist: the song at `from` goes in front of the song now at `before`. */
+export function reorderPlaylist(playlistId: string, from: number, before: number): Promise<unknown> {
+  return request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
+    method: 'PUT',
+    body: JSON.stringify({ range_start: from, insert_before: before, range_length: 1 }),
+  });
+}
+
 /** Removes every copy of the song from the playlist (Spotify has no "just this one" option any more). */
 export function removeFromPlaylist(playlistId: string, uri: string): Promise<unknown> {
   return request(`/playlists/${encodeURIComponent(playlistId)}/items`, {

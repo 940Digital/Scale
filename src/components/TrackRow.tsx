@@ -13,6 +13,7 @@ import { ActionMenu, type Action } from './ActionMenu';
 import { useSongActions } from './SongActions';
 import { formatTime } from './time';
 import { isExplicit } from '../player/explicit';
+import { useDrag } from './DragDrop';
 
 /** What the list a song sits in allows: removing it (from this playlist or from Liked Songs). */
 export interface RowContext {
@@ -33,14 +34,24 @@ export const TrackRow = memo(function TrackRow({
   isCurrent,
   onPlay,
   context,
+  dragList,
+  dragId,
+  dragLocked,
 }: {
   track: Track;
   index: number;
   isCurrent: boolean;
   onPlay: (index: number) => void;
   context?: RowContext;
+  /** The list this song can be dragged out of ('queue', 'nextup', 'playlist:<id>'...). */
+  dragList?: string;
+  /** Her queue's id for this entry. */
+  dragId?: string;
+  /** Can't be dragged (the queued song Spotify already has). */
+  dragLocked?: boolean;
 }) {
   const a = useSongActions();
+  const dnd = useDrag();
   // Explicit songs stay in the list, marked, but can't be played or queued.
   const blocked = isExplicit(track);
   const artists = track.artists.map((x) => x.name).join(', ');
@@ -92,12 +103,25 @@ export const TrackRow = memo(function TrackRow({
     ...artistActions,
   ];
 
-  const swipe = useSwipe(!a.finePointer, startActions.length, endActions.length, a.claimSwipe, () => a.checkLiked(track.uri));
+  const swipe = useSwipe(
+    !a.finePointer,
+    startActions.length,
+    endActions.length,
+    a.claimSwipe,
+    () => a.checkLiked(track.uri),
+    dnd?.isDragging,
+  );
+  const canDrag = !!dnd && !!dragList && !dragLocked;
+  const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    swipe.handlers.onPointerDown?.(e);
+    if (canDrag && swipe.open == null) dnd.press(e, { list: dragList, index, track, entryId: dragId }, swipe.wrapRef.current);
+  };
 
   return (
     <li
       ref={swipe.wrapRef}
-      className={`entry-wrap${a.finePointer ? ' entry-wrap--menu' : ''}`}
+      className={`entry-wrap${a.finePointer ? ' entry-wrap--menu' : ''}${canDrag ? ' entry-wrap--drag' : ''}`}
+      data-row={index}
       onPointerEnter={a.finePointer ? () => a.checkLiked(track.uri) : undefined}
       onFocus={a.finePointer ? () => a.checkLiked(track.uri) : undefined}
     >
@@ -117,6 +141,8 @@ export const TrackRow = memo(function TrackRow({
           onPlay(index);
         }}
         {...swipe.handlers}
+        onPointerDown={onPointerDown}
+        title={dragLocked ? 'Plays next. Spotify already has this song, so it stays first.' : undefined}
         aria-disabled={blocked || undefined}
         aria-label={blocked ? `${track.name} by ${artists}. Explicit, can't be played` : `Play ${track.name} by ${artists}`}
         aria-current={isCurrent ? 'true' : undefined}
@@ -202,6 +228,7 @@ function useSwipe(
   nEnd: number,
   claim: (close: () => void) => void,
   onRevealStart: () => void,
+  isDragging?: () => boolean,
 ) {
   const wrapRef = useRef<HTMLLIElement>(null);
   const entryRef = useRef<HTMLButtonElement>(null);
@@ -244,6 +271,13 @@ function useSwipe(
         onPointerMove: (e: React.PointerEvent) => {
           const s = g.current;
           if (!s.active) return;
+          // The song was held and lifted: it is being dragged to another spot, not swiped.
+          if (isDragging?.()) {
+            s.active = false;
+            if (s.dragging) paint(0, true);
+            s.dragging = false;
+            return;
+          }
           const dx = e.clientX - s.x0;
           const dy = e.clientY - s.y0;
           if (!s.dragging) {

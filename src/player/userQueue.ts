@@ -93,3 +93,45 @@ export function nextUpFrom<T extends { uri: string }>(items: T[], q: QueuedEntry
   const i = items.findIndex((t) => t.uri === head.track.uri);
   return i < 0 ? items : [...items.slice(0, i), ...items.slice(i + 1)];
 }
+
+/** Where a song may be put in her queue: never ahead of a song Spotify already has, which plays next anyway. */
+function firstFree(q: QueuedEntry[]): number {
+  return q[0]?.sentAt != null ? 1 : 0;
+}
+
+/** Puts songs into her queue at a spot (a gap between songs: 0 is the top, q.length the bottom). */
+export function insertIntoQueue(q: QueuedEntry[], add: QueuedEntry[], gap: number): QueuedEntry[] {
+  const at = Math.min(Math.max(gap, firstFree(q)), q.length);
+  return [...q.slice(0, at), ...add, ...q.slice(at)].slice(0, MAX);
+}
+
+/** Moves one queued song to another gap in her queue. The song Spotify already has stays put. */
+export function moveInQueue(q: QueuedEntry[], id: string, gap: number): QueuedEntry[] {
+  const from = q.findIndex((e) => e.id === id);
+  if (from < firstFree(q)) return q;
+  let to = Math.min(Math.max(gap, firstFree(q)), q.length);
+  if (to === from || to === from + 1) return q;
+  const next = q.slice();
+  const [moved] = next.splice(from, 1);
+  if (to > from) to -= 1;
+  next.splice(to, 0, moved);
+  return next;
+}
+
+/** Takes one song out of her queue (not the one Spotify already has). */
+export function removeFromQueue(q: QueuedEntry[], id: string): QueuedEntry[] {
+  const i = q.findIndex((e) => e.id === id);
+  return i < firstFree(q) ? q : [...q.slice(0, i), ...q.slice(i + 1)];
+}
+
+/** The same move for any plain list: the item at `from` goes to the gap `gap` (0..length). */
+export function moveItem<T>(list: T[], from: number, gap: number): T[] {
+  if (from < 0 || from >= list.length) return list;
+  let to = Math.min(Math.max(gap, 0), list.length);
+  if (to === from || to === from + 1) return list;
+  const next = list.slice();
+  const [moved] = next.splice(from, 1);
+  if (to > from) to -= 1;
+  next.splice(to, 0, moved);
+  return next;
+}

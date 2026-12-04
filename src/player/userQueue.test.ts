@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import type { Track } from '../api/spotify';
 import {
   advanceQueue,
+  insertIntoQueue,
+  moveInQueue,
+  moveItem,
+  removeFromQueue,
   appendToQueue,
   makeEntries,
   markSent,
@@ -94,5 +98,40 @@ describe('appendToQueue', () => {
   it('caps the queue at 1000 songs', () => {
     const big = makeEntries(Array.from({ length: 999 }, (_, i) => track(String(i))), 0);
     expect(appendToQueue(big, q('a', 'b', 'c'))).toHaveLength(1000);
+  });
+});
+
+describe('drag and drop in her queue', () => {
+  const mk = (ids: string[], sentFirst = false): QueuedEntry[] =>
+    ids.map((id, i) => ({
+      id,
+      track: { id, uri: `spotify:track:${id}`, name: id, duration_ms: 1, artists: [] },
+      at: 0,
+      ...(sentFirst && i === 0 ? { sentAt: 1 } : {}),
+    }));
+  const ids = (q: QueuedEntry[]) => q.map((e) => e.id);
+
+  it('inserts at a gap, never ahead of the song Spotify already has', () => {
+    expect(ids(insertIntoQueue(mk(['a', 'b']), mk(['x']), 1))).toEqual(['a', 'x', 'b']);
+    expect(ids(insertIntoQueue(mk(['a', 'b'], true), mk(['x']), 0))).toEqual(['a', 'x', 'b']);
+    expect(ids(insertIntoQueue(mk([]), mk(['x']), 5))).toEqual(['x']);
+  });
+
+  it('moves a song up and down', () => {
+    expect(ids(moveInQueue(mk(['a', 'b', 'c']), 'a', 3))).toEqual(['b', 'c', 'a']);
+    expect(ids(moveInQueue(mk(['a', 'b', 'c']), 'c', 0))).toEqual(['c', 'a', 'b']);
+    expect(ids(moveInQueue(mk(['a', 'b', 'c']), 'b', 2))).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps the song Spotify already has first', () => {
+    expect(ids(moveInQueue(mk(['a', 'b', 'c'], true), 'c', 0))).toEqual(['a', 'c', 'b']);
+    expect(ids(moveInQueue(mk(['a', 'b', 'c'], true), 'a', 3))).toEqual(['a', 'b', 'c']);
+    expect(ids(removeFromQueue(mk(['a', 'b'], true), 'a'))).toEqual(['a', 'b']);
+    expect(ids(removeFromQueue(mk(['a', 'b'], true), 'b'))).toEqual(['a']);
+  });
+
+  it('moves items in a plain list', () => {
+    expect(moveItem(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'a', 'c', 'd']);
+    expect(moveItem(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
   });
 });

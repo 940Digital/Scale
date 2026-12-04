@@ -14,6 +14,7 @@ export function SongList({
   moreLabel,
   autoLoad = true,
   context,
+  dragList,
 }: {
   list: PagedList<Track>;
   onPlay: (index: number) => void;
@@ -24,6 +25,8 @@ export function SongList({
   autoLoad?: boolean;
   /** What songs in this list can do beyond the usual (e.g. be removed). */
   context?: RowContext;
+  /** Lets songs be dragged out of this list (see DragDrop). */
+  dragList?: string;
 }) {
   const { playback } = usePlayer();
   const currentUri = playback?.track_window.current_track?.uri;
@@ -31,7 +34,7 @@ export function SongList({
     <>
       <ol className="contents">
         {list.items.map((t, i) => (
-          <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={onPlay} context={context} />
+          <TrackRow key={`${t.id}-${i}`} track={t} index={i} isCurrent={t.uri === currentUri} onPlay={onPlay} context={context} dragList={dragList} />
         ))}
       </ol>
       <ListStatus list={list} emptyText={emptyText} errorText={errorText} moreLabel={moreLabel} />
