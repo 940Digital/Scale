@@ -131,6 +131,9 @@ export function SongActionsProvider({
     setToast({ id: toastId.current, text, action });
   }, []);
 
+  // Must stay the same function: a new one each time would keep restarting the message's timer.
+  const clearToast = useCallback(() => setToast(null), []);
+
   const fail = useCallback(
     (err: unknown) => {
       if (err instanceof SignedOutError) return;
@@ -168,7 +171,37 @@ export function SongActionsProvider({
   const toggleLike = useCallback(
     (track: Track) => {
       const uri = track.uri;
-      if (isLiked(uri)) {
+      const known = isLiked(uri);
+      const add = () => {
+        setLiked(uri, true);
+        liked.insertAt(0, track);
+        likeSongs([uri])
+          .then(() =>
+            toast('Added to Liked Songs.', {
+              label: 'Undo',
+              run: () => {
+                setLiked(uri, false);
+                liked.removeWhere((t) => t.uri === uri);
+                unlikeSongs([uri]).catch(fail);
+              },
+            }),
+          )
+          .catch((err) => {
+            setLiked(uri, false);
+            liked.removeWhere((t) => t.uri === uri);
+            fail(err);
+          });
+      };
+      if (known === undefined) {
+        // It may be liked already, further down than what has loaded: adding it again would show it twice.
+        areLiked([uri])
+          .then(([already]) => {
+            if (!already) return add();
+            setLiked(uri, true);
+            toast('Already in Liked Songs.');
+          })
+          .catch(fail);
+      } else if (known) {
         const at = liked.items.findIndex((t) => t.uri === uri);
         setLiked(uri, false);
         liked.removeWhere((t) => t.uri === uri);
@@ -188,26 +221,7 @@ export function SongActionsProvider({
             if (at >= 0) liked.insertAt(at, track);
             fail(err);
           });
-      } else {
-        setLiked(uri, true);
-        liked.insertAt(0, track);
-        likeSongs([uri])
-          .then(() =>
-            toast('Added to Liked Songs.', {
-              label: 'Undo',
-              run: () => {
-                setLiked(uri, false);
-                liked.removeWhere((t) => t.uri === uri);
-                unlikeSongs([uri]).catch(fail);
-              },
-            }),
-          )
-          .catch((err) => {
-            setLiked(uri, false);
-            liked.removeWhere((t) => t.uri === uri);
-            fail(err);
-          });
-      }
+      } else add();
     },
     [isLiked, liked, setLiked, toast, fail],
   );
@@ -231,8 +245,12 @@ export function SongActionsProvider({
           const clean = songs.filter((t) => !isExplicit(t));
           const left = songs.length - clean.length;
           if (!clean.length) return toast(`Every song in ${name} is marked Explicit, so none were added.`);
-          queueSongs(clean);
-          const n = `${clean.length} ${clean.length === 1 ? 'song' : 'songs'}`;
+          const room = 1000 - queueRef.current.length;
+          if (room <= 0) return toast(MSG.queueTooBig);
+          const added = clean.slice(0, room);
+          queueSongs(added);
+          const n = `${added.length} ${added.length === 1 ? 'song' : 'songs'}`;
+          if (added.length < clean.length) return toast(`Added the first ${n} from ${name}. ${MSG.queueTooBig}`);
           const skipped = left ? ` ${left} marked Explicit ${left === 1 ? 'was' : 'were'} left out.` : '';
           toast(
             (capped ? `Added the first ${n} from ${name} to your queue.` : `Added ${n} from ${name} to your queue.`) +
@@ -371,7 +389,7 @@ export function SongActionsProvider({
   return (
     <Ctx.Provider value={value}>
       {children}
-      <ToastDock toast={toastState} onDone={() => setToast(null)} />
+      <ToastDock toast={toastState} onDone={clearToast} />
       {picking && (
         <PlaylistPicker
           picking={picking}
@@ -389,7 +407,16 @@ export function SongActionsProvider({
             }
             if (p === 'liked') return;
             addToPlaylist(p.id, [was.track.uri])
-              .then(() => toast(`Added to ${p.name}.`))
+              .then(() => {
+                playlists.updateWhere(
+                  (x) => x.id === p.id,
+                  (x) => {
+                    const n = playlistSongCount(x);
+                    return n == null ? x : { ...x, items: { total: n + 1 } };
+                  },
+                );
+                toast(`Added to ${p.name}.`);
+              })
               .catch(fail);
           }}
         />

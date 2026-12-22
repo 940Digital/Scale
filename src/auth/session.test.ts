@@ -48,6 +48,31 @@ describe('session.getAccessToken', () => {
     expect(onOut).toHaveBeenCalledTimes(1);
   });
 
+  it('stays signed in when there is no internet or Spotify is down', async () => {
+    const fail = [async () => Promise.reject(new TypeError('Failed to fetch')), async () => jsonResponse({}, 503)];
+    for (const f of fail) {
+      saveTokens({ accessToken: 'old', refreshToken: 'r', expiresAt: NOW - 1, scope: '' });
+      const s = makeSession(f as unknown as typeof fetch);
+      const onOut = vi.fn();
+      s.onSignedOut(onOut);
+      await expect(s.getAccessToken()).rejects.not.toBeInstanceOf(SignedOutError);
+      expect(onOut).not.toHaveBeenCalled();
+      expect(loadTokens()?.refreshToken).toBe('r');
+      // The old token still works for its last few minutes.
+      saveTokens({ accessToken: 'old', refreshToken: 'r', expiresAt: NOW + 60_000, scope: '' });
+      expect(await s.getAccessToken()).toBe('old');
+    }
+  });
+
+  it('uses the tokens another tab just saved instead of signing out', async () => {
+    saveTokens({ accessToken: 'old', refreshToken: 'used', expiresAt: NOW - 1, scope: '' });
+    const s = makeSession((async () => {
+      saveTokens({ accessToken: 'theirs', refreshToken: 'next', expiresAt: NOW + 3_600_000, scope: '' });
+      return jsonResponse({ error: 'invalid_grant' }, 400);
+    }) as unknown as typeof fetch);
+    expect(await s.getAccessToken()).toBe('theirs');
+  });
+
   it('throws SignedOutError when there are no tokens', async () => {
     await expect(makeSession(vi.fn()).getAccessToken()).rejects.toBeInstanceOf(SignedOutError);
   });

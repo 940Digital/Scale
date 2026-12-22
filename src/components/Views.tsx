@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addToPlaylist,
   getAlbum,
@@ -7,6 +7,8 @@ import {
   getLikedSongs,
   getPlaylistSongs,
   isListingNotAllowed,
+  getAllSongs,
+  playlistPositions,
   playlistSongCount,
   removeFromPlaylist,
   reorderPlaylist,
@@ -84,7 +86,36 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
   const actions: Action[] = [
     { key: 'queue', label: 'Add to queue', icon: <QueueIcon />, tone: 'queue', run: () => queueList('Liked Songs', getLikedSongs) },
   ];
-  const play = useCallback((i: number) => playTracks(uris, i), [playTracks, uris]);
+  // Only the songs scrolled to are on screen. The rest load quietly, so Play means all of Liked Songs.
+  const rest = useRef<Promise<string[]> | null>(null);
+  const loadRest = useCallback((from: number) => {
+    rest.current ??= getAllSongs(getLikedSongs, 1000, from)
+      .then((r) => r.songs.map((t) => t.uri))
+      .catch(() => {
+        rest.current = null; // try again on the next tap
+        return [];
+      });
+    return rest.current;
+  }, []);
+  const loaded = uris.length;
+  const { hasMore } = liked;
+  useEffect(() => {
+    if (!loaded || !hasMore || rest.current) return;
+    const t = setTimeout(() => void loadRest(loaded), 1500);
+    return () => clearTimeout(t);
+  }, [loaded, hasMore, loadRest]);
+  const play = useCallback(
+    (i: number) => {
+      if (!hasMore && !rest.current) return playTracks(uris, i);
+      const have = new Set(uris);
+      playTracks(
+        uris,
+        i,
+        loadRest(uris.length).then((more) => more.filter((u) => !have.has(u) && isLiked(u) !== false)),
+      );
+    },
+    [playTracks, uris, hasMore, loadRest, isLiked],
+  );
   const context = useMemo<RowContext>(
     () => ({ remove: { label: 'Remove from Liked Songs', run: (t) => toggleLike(t) }, removeIsUnlike: true }),
     [toggleLike],
@@ -164,7 +195,9 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
         if (gap === from || gap === from + 1) return;
         move(from, gap);
         const to = gap > from ? gap - 1 : gap;
-        reorderPlaylist(playlist.id, from, gap).catch((err) => {
+        playlistPositions(playlist.id, [from, gap])
+          .then(([f, g]) => reorderPlaylist(playlist.id, f, g))
+          .catch((err) => {
           move(to, from < to ? from : from + 1);
           fail(err);
         });
@@ -172,7 +205,8 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
       }
       const t = item.track;
       insertAt(gap, t);
-      addToPlaylist(playlist.id, [t.uri], gap)
+      playlistPositions(playlist.id, [gap])
+        .then(([g]) => addToPlaylist(playlist.id, [t.uri], g))
         .then(() => toast(`Added "${t.name}" to ${playlist.name}.`))
         .catch((err) => {
           removeWhere((x) => x === t);
@@ -194,7 +228,9 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
                       label: 'Undo',
                       run: () => {
                         insertAt(i, t);
-                        addToPlaylist(playlist.id, [t.uri], i).catch(fail);
+                        playlistPositions(playlist.id, [i])
+                          .then(([g]) => addToPlaylist(playlist.id, [t.uri], g))
+                          .catch(fail);
                       },
                     }),
                   )

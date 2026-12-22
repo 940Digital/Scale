@@ -18,6 +18,8 @@ import {
 
 const VERIFIER_KEY = 'broskify.pkce-verifier';
 const STATE_KEY = 'broskify.pkce-state';
+/** After a refresh that couldn't reach Spotify, try again this much later. */
+const RETRY_MS = 30000;
 
 /** Thrown when the user must sign in again. */
 export class SignedOutError extends Error {
@@ -47,6 +49,8 @@ export function createSession(deps: SessionDeps) {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
     });
+    // Only a clear "no" from Spotify ends the sign-in. A Spotify hiccup is worth trying again.
+    if (res.status === 429 || res.status >= 500) throw new Error(`Spotify is busy (${res.status})`);
     if (!res.ok) throw new SignedOutError(`Token request failed (${res.status})`);
     const tokens = parseTokenResponse((await res.json()) as TokenResponse, now(), previousRefresh);
     saveTokens(tokens, storage);
@@ -57,9 +61,7 @@ export function createSession(deps: SessionDeps) {
   function schedule(tokens: TokenSet) {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      getAccessToken().catch(() => {
-        /* signOut already notified listeners */
-      });
+      getAccessToken().catch(() => {});
     }, msUntilRefresh(tokens, now()));
   }
 
@@ -70,13 +72,27 @@ export function createSession(deps: SessionDeps) {
     signedOutListeners.forEach((fn) => fn());
   }
 
-  /** Refresh now. Concurrent callers share one request. On failure the user is signed out. */
+  /**
+   * Refresh now. Concurrent callers share one request. If Spotify refuses, the user is signed out; with
+   * no internet (a laptop waking up) they stay signed in and it is tried again.
+   */
   function refresh(tokens: TokenSet): Promise<TokenSet> {
     if (!refreshing) {
       refreshing = postToken(refreshBody({ clientId, refreshToken: tokens.refreshToken }), tokens.refreshToken)
         .catch((err) => {
+          if (!(err instanceof SignedOutError)) {
+            clearTimeout(timer);
+            timer = setTimeout(() => void getAccessToken().catch(() => {}), RETRY_MS);
+            throw err;
+          }
+          // Each refresh token works once: another Broskify tab may have just used it and saved new ones.
+          const saved = loadTokens(storage);
+          if (saved && saved.refreshToken !== tokens.refreshToken) {
+            schedule(saved);
+            return saved;
+          }
           signOut();
-          throw err instanceof SignedOutError ? err : new SignedOutError();
+          throw err;
         })
         .finally(() => {
           refreshing = null;
@@ -89,7 +105,14 @@ export function createSession(deps: SessionDeps) {
   async function getAccessToken(): Promise<string> {
     const tokens = loadTokens(storage);
     if (!tokens) throw new SignedOutError();
-    if (isExpiringSoon(tokens, now())) return (await refresh(tokens)).accessToken;
+    if (isExpiringSoon(tokens, now())) {
+      try {
+        return (await refresh(tokens)).accessToken;
+      } catch (err) {
+        // Couldn't reach Spotify, but this one still works for a few minutes.
+        if (err instanceof SignedOutError || tokens.expiresAt <= now()) throw err;
+      }
+    }
     return tokens.accessToken;
   }
 

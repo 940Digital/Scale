@@ -1,7 +1,7 @@
 // Service worker: makes the app installable and opens instantly.
 // Only this app's own files are cached. Spotify API calls, the Spotify player
 // script and album art always go straight to the network.
-const CACHE = 'broskify-v2';
+const CACHE = 'broskify-v3';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/keepalive.wav', '/favicon.ico?v=seal', '/icons/favicon-64.png?v=seal', '/icons/icon-192.png', '/logo.png', '/watermark.png'];
 
 self.addEventListener('install', (event) => {
@@ -27,8 +27,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('/index.html', copy));
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put('/index.html', copy));
+          }
           return res;
         })
         .catch(() => caches.match('/index.html')),
@@ -42,7 +44,8 @@ self.addEventListener('fetch', (event) => {
       (hit) =>
         hit ||
         fetch(req).then((res) => {
-          if (res.ok) {
+          // A missing file is answered with the page itself: keeping that would break the app for good.
+          if (res.ok && !(res.headers.get('Content-Type') ?? '').includes('text/html')) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put(req, copy));
           }

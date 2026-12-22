@@ -59,7 +59,7 @@ export interface Page<T> {
   offset: number;
   total: number;
   next: string | null;
-  /** Where the next page starts, when items were filtered out of this one. */
+  /** Where the next page starts. Counts items left out of this page, so none are loaded twice. */
   nextOffset?: number;
 }
 
@@ -101,6 +101,11 @@ function safeJson(text: string): unknown {
   }
 }
 
+/** Where the page after this one starts, counted before anything is left out of it. */
+function after(page: Page<unknown>): number {
+  return page.offset + Math.max(page.items.length, 1);
+}
+
 function notNull<T>(x: T | null | undefined): x is T {
   return x != null;
 }
@@ -113,12 +118,12 @@ function remembered(page: Page<Track>): Page<Track> {
 
 export async function getLikedSongs(offset: number, limit = 50): Promise<Page<Track>> {
   const page = await request<Page<{ track: Track | null }>>(`/me/tracks?limit=${limit}&offset=${offset}`);
-  return remembered({ ...page, items: page.items.map((i) => i.track).filter(notNull) });
+  return remembered({ ...page, items: page.items.map((i) => i.track).filter(notNull), nextOffset: after(page) });
 }
 
 export async function getMyPlaylists(offset: number, limit = 50): Promise<Page<Playlist>> {
   const page = await request<Page<Playlist | null>>(`/me/playlists?limit=${limit}&offset=${offset}`);
-  return { ...page, items: page.items.filter(notNull) };
+  return { ...page, items: page.items.filter(notNull), nextOffset: after(page) };
 }
 
 type PlaylistEntry = {
@@ -137,10 +142,38 @@ export async function getPlaylistSongs(playlistId: string, offset: number, limit
   const page = await request<Page<PlaylistEntry | null>>(
     `/playlists/${encodeURIComponent(playlistId)}/items?limit=${limit}&offset=${offset}&market=from_token`,
   );
-  const items = page.items
-    .map((e) => (e && !e.is_local ? (e.item ?? e.track ?? null) : null))
-    .filter((t): t is Track & { type?: string } => !!t && (t.type === undefined || t.type === 'track') && !!t.uri);
-  return remembered({ ...page, items });
+  const songs = page.items.map(songOf);
+  const items = songs.filter(notNull);
+  if (items.length < songs.length) partlyShown.add(playlistId);
+  return remembered({ ...page, items, nextOffset: after(page) });
+}
+
+function songOf(e: PlaylistEntry | null): Track | null {
+  const t = e && !e.is_local ? (e.item ?? e.track ?? null) : null;
+  return t && (t.type === undefined || t.type === 'track') && t.uri ? t : null;
+}
+
+/** Playlists with podcasts or local files in them, which Broskify leaves out of the list. */
+const partlyShown = new Set<string>();
+
+/**
+ * Spotify's own positions for songs at these places in the list Broskify shows. They differ once a
+ * podcast or local file sits above the song, and using the wrong one would move a different song.
+ */
+export async function playlistPositions(playlistId: string, shown: number[]): Promise<number[]> {
+  if (!partlyShown.has(playlistId)) return shown;
+  const real: number[] = []; // real[i] is Spotify's position for the i-th song shown
+  const last = Math.max(...shown);
+  let end = 0;
+  for (;;) {
+    const page = await request<Page<PlaylistEntry | null>>(
+      `/playlists/${encodeURIComponent(playlistId)}/items?limit=50&offset=${end}&market=from_token`,
+    );
+    page.items.forEach((e, i) => songOf(e) && real.push(end + i));
+    end += page.items.length;
+    if (real.length > last || page.next === null || !page.items.length) break;
+  }
+  return shown.map((i) => real[i] ?? end);
 }
 
 /** True when Spotify refuses to list a playlist's songs (it is someone else's playlist). */
@@ -155,14 +188,14 @@ export async function searchTracks(q: string, offset: number): Promise<Page<Trac
   const res = await request<{ tracks: Page<Track | null> }>(
     `/search?type=track&market=from_token&limit=${SEARCH_PAGE_SIZE}&offset=${offset}&q=${encodeURIComponent(q)}`,
   );
-  return remembered({ ...res.tracks, items: res.tracks.items.filter(notNull) });
+  return remembered({ ...res.tracks, items: res.tracks.items.filter(notNull), nextOffset: after(res.tracks) });
 }
 
 export async function searchPlaylists(q: string, offset: number): Promise<Page<Playlist>> {
   const res = await request<{ playlists: Page<Playlist | null> }>(
     `/search?type=playlist&limit=${SEARCH_PAGE_SIZE}&offset=${offset}&q=${encodeURIComponent(q)}`,
   );
-  return { ...res.playlists, items: res.playlists.items.filter(notNull) };
+  return { ...res.playlists, items: res.playlists.items.filter(notNull), nextOffset: after(res.playlists) };
 }
 
 export type PlayBody = (
@@ -341,7 +374,11 @@ export async function getAlbumSongs(id: string, offset: number): Promise<Page<Tr
     `/albums/${encodeURIComponent(id)}/tracks?limit=50&offset=${offset}&market=from_token`,
   );
   // Album songs come without an album reference; add it so every row can still offer "Go to album".
-  return remembered({ ...page, items: page.items.filter(notNull).map((t) => ({ ...t, album: { id } })) });
+  return remembered({
+    ...page,
+    items: page.items.filter(notNull).map((t) => ({ ...t, album: { id } })),
+    nextOffset: after(page),
+  });
 }
 
 export function getArtist(id: string): Promise<ArtistInfo> {
@@ -358,7 +395,6 @@ export async function getArtistSongs(artist: { id: string; name: string }, offse
   return {
     ...page,
     items: page.items.filter((t) => t.artists.some((a) => a.id === artist.id)),
-    nextOffset: page.offset + page.items.length,
   };
 }
 
@@ -400,14 +436,15 @@ export function restorePlaylistToLibrary(playlistUri: string): Promise<void> {
 export async function getAllSongs(
   fetchPage: (offset: number) => Promise<Page<Track>>,
   cap = 500,
+  from = 0,
 ): Promise<{ songs: Track[]; capped: boolean }> {
   const songs: Track[] = [];
-  let offset = 0;
+  let offset = from;
   for (;;) {
     const page = await fetchPage(offset);
     songs.push(...page.items);
     offset = page.nextOffset ?? page.offset + Math.max(page.items.length, 1);
     if (songs.length >= cap) return { songs: songs.slice(0, cap), capped: true };
-    if (page.next === null || offset >= page.total || page.items.length === 0) return { songs, capped: false };
+    if (page.next === null || offset >= page.total) return { songs, capped: false };
   }
 }

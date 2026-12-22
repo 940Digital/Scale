@@ -19,19 +19,24 @@ vi.mock('./SongActions', () => ({
 }));
 vi.mock('./TrackRow', () => ({ TrackRow: ({ track }: { track: { name: string } }) => <li>{track.name}</li> }));
 
-import { PlayerProvider } from '../player/PlayerProvider';
+import { PlayerProvider, usePlayer } from '../player/PlayerProvider';
 import { UpNext } from './UpNext';
 
 const uri = (n: number | string) => `spotify:track:s${n}`;
 const track = (u: string) => ({ id: u.slice(14), uri: u, name: u.slice(14), duration_ms: 200000, explicit: false, artists: [{ id: 'x', name: 'A' }] });
 
-let sp: { list: string[]; at: number; context: string | null; loop: boolean; shared: string[] | null; maxUris: number; plays: number };
+let sp: { list: string[]; at: number; context: string | null; loop: boolean; shared: string[] | null; maxUris: number; plays: number; pos: number };
+let player: ReturnType<typeof usePlayer>;
+function Probe() {
+  player = usePlayer();
+  return null;
+}
 let emit: () => void;
 let root: Root;
 
 function sdkState() {
   return {
-    paused: false, position: 5000, duration: 200000, timestamp: Date.now(), shuffle: false, repeat_mode: sp.loop ? 1 : 0,
+    paused: false, position: sp.pos, duration: 200000, timestamp: Date.now(), shuffle: false, repeat_mode: sp.loop ? 1 : 0,
     context: { uri: sp.context }, disallows: {},
     track_window: { current_track: track(sp.list[sp.at]), previous_tracks: [], next_tracks: [] },
   };
@@ -68,10 +73,10 @@ async function fakeFetch(input: string, init: RequestInit = {}) {
 
 const settle = (ms = 700) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 async function start(s: Partial<typeof sp>) {
-  sp = { list: [], at: 0, context: null, loop: true, shared: null, maxUris: 5000, plays: 0, ...s };
+  sp = { list: [], at: 0, context: null, loop: true, shared: null, maxUris: 5000, plays: 0, pos: 5000, ...s };
   const el = document.body.appendChild(document.createElement('div'));
   root = createRoot(el);
-  await act(async () => root.render(<PlayerProvider><UpNext open docked onClose={() => {}} /></PlayerProvider>));
+  await act(async () => root.render(<PlayerProvider><UpNext open docked onClose={() => {}} /><Probe /></PlayerProvider>));
   await settle();
   await act(async () => emit());
   await settle();
@@ -108,6 +113,7 @@ beforeEach(() => {
     }
     disconnect() {}
     async setVolume() {}
+    async togglePlay() {}
     async activateElement() {}
     async getCurrentState() {
       return sdkState();
@@ -159,5 +165,49 @@ describe('dropping a song into Next up', () => {
     await drop(0);
     expect(sp.list.length).toBe(300);
     expect(sp.list.slice(sp.at, sp.at + 2)).toEqual([uri(400), uri('NEW')]);
+  });
+});
+
+describe('playing', () => {
+  it('a queued copy of the playing song plays once, then leaves the queue', async () => {
+    await start({ list, at: 0, pos: 190000 });
+    await act(async () => player.queueSongs([track(uri(0))]));
+    await settle(1500);
+    expect(player.userQueue[0].sentAt).toBeDefined();
+    sp.pos = 0; // the same song starts again
+    await act(async () => emit());
+    expect(player.userQueue).toEqual([]);
+  });
+
+  it('switching shuffle does not move the progress line back', async () => {
+    await start({ list, at: 0, pos: 10000 });
+    await settle(60000);
+    await act(async () => player.toggleShuffle());
+    expect(player.playback!.position).toBeGreaterThan(69000);
+  });
+
+  it('waits for the rest of a long list, unless she picks something else meanwhile', async () => {
+    await start({ list, at: 0 });
+    let done!: (u: string[]) => void;
+    const more = () => new Promise<string[]>((r) => (done = r));
+    await act(async () => player.playTracks(list.slice(0, 50), 3, more()));
+    expect(sp.plays).toBe(0);
+    await act(async () => done(list.slice(50)));
+    await settle();
+    expect(sp.list).toEqual(list);
+    expect(sp.at).toBe(3);
+    await act(async () => player.playTracks(list.slice(0, 50), 3, more()));
+    await act(async () => player.playTracks([uri('other')], 0));
+    await act(async () => done(list.slice(50)));
+    await settle();
+    expect(sp.list).toEqual([uri('other')]);
+  });
+
+  it('Space pauses even after the progress line was used', async () => {
+    await start({ list, at: 0 });
+    const line = document.body.appendChild(Object.assign(document.createElement('input'), { type: 'range' }));
+    const e = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    await act(async () => line.dispatchEvent(e));
+    expect(e.defaultPrevented).toBe(true);
   });
 });
