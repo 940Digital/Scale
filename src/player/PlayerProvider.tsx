@@ -6,6 +6,7 @@ import {
   ApiError,
   getAlbumSongs,
   getAllSongs,
+  getLikedSongs,
   getPlaylistSongs,
   getPlayerState,
   getQueue,
@@ -17,6 +18,7 @@ import {
   skipNext,
   skipPrevious,
   getDevices,
+  isListingNotAllowed,
   startPlayback,
   transferPlayback,
   type Device,
@@ -41,7 +43,7 @@ import {
 } from './userQueue';
 import { explicitStatus, isExplicit, withoutExplicit } from './explicit';
 import { onOutputChange } from './audioOutput';
-import { hiddenTail, takeoverUris } from './nextUp';
+import { matchesList, planNextUp, queueWindow, readList, saveList } from './nextUp';
 import { DEBUG, debugLog } from './debugLog';
 
 export const MESSAGES = {
@@ -64,6 +66,7 @@ export const MESSAGES = {
 };
 
 export type Notice = { kind: 'error' | 'info'; text: string };
+export type NextUpResult = 'done' | 'failed' | 'unseen';
 export type PlayerStatus = 'loading' | 'ready' | 'error';
 
 /** Where the music is coming out. */
@@ -99,9 +102,10 @@ interface PlayerContextValue {
   /**
    * Changes Next up: `before` is what Next up showed, `after` what she made it. Spotify can't edit
    * its list, so the song playing starts again at the same spot with the new list behind it.
-   * Resolves false if it couldn't be done (nothing playing, the song changed meanwhile, an error).
+   * 'failed' if it couldn't be done (nothing playing, the song changed meanwhile, an error); 'unseen'
+   * if Spotify won't show the whole list, so changing it would cut it short. Neither changes anything.
    */
-  replaceNextUp: (before: string[], after: string[]) => Promise<boolean>;
+  replaceNextUp: (before: string[], after: string[]) => Promise<NextUpResult>;
   /** Shuffles her queue (not the playlist). */
   shuffleQueue: () => void;
   shuffle: boolean;
@@ -215,12 +219,6 @@ function loadSdk(): Promise<void> {
     });
   }
   return sdkPromise;
-}
-
-/** Spotify's play endpoint takes a list of URIs; keep it to a reasonable window around the tapped song. */
-export function queueWindow(uris: string[], index: number, before = 50, total = 300) {
-  const start = Math.max(0, index - before);
-  return { uris: uris.slice(start, start + total), position: index - start };
 }
 
 /** Spotify's "what's playing" answer, in the same shape the in-browser player reports. Never artwork. */
@@ -366,7 +364,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return feeding.current;
   }, [setUserQueue, targetId]);
   /** The song list last started with playTracks, so Up Next can jump within it. */
-  const lastUris = useRef<string[]>([]);
+  const [savedList] = useState(readList);
+  const lastUris = useRef<string[]>(savedList);
+  const setList = useCallback((uris: string[]) => {
+    lastUris.current = uris;
+    saveList(uris);
+  }, []);
   const keepAlive = useRef<HTMLAudioElement | null>(null);
   const keepAlivePausing = useRef(false);
   if (keepAlive.current === null) keepAlive.current = createKeepAlive();
@@ -801,36 +804,48 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [command, markOwn]);
 
   const replaceNextUp = useCallback(
-    async (before: string[], after: string[]): Promise<boolean> => {
+    async (before: string[], after: string[]): Promise<NextUpResult> => {
       const live = localRef.current ?? remoteRef.current;
       const current = live?.state.track_window.current_track?.uri;
       const target = targetId();
-      if (!live || !current || !target) return false;
+      if (!live || !current || !target) return 'failed';
       if (!localRef.current && remoteRef.current?.device.is_restricted) {
         showError(MESSAGES.restricted);
-        return false;
+        return 'failed';
       }
-      // The whole list being played, so the songs after what Next up shows are kept.
+      // The whole list being played, so none of its songs are lost.
       const ctx = live.state.context?.uri ?? '';
+      const started = lastUris.current;
       let full: string[] | null = null;
-      if (!ctx) full = lastUris.current.includes(current) ? lastUris.current : null;
-      else {
-        const m = /^spotify:(playlist|album):([A-Za-z0-9]+)$/.exec(ctx);
-        if (m) {
-          const [, kind, id] = m;
-          full = await getAllSongs((off) => (kind === 'playlist' ? getPlaylistSongs(id, off) : getAlbumSongs(id, off)), 500)
-            .then((r) => r.songs.map((t) => t.uri))
-            .catch(() => null);
+      const m = /^spotify:(playlist|album):([A-Za-z0-9]+)$/.exec(ctx);
+      const liked = /^spotify:(user:[^:]+:)?collection$/.test(ctx);
+      if (m || liked) {
+        const page = liked
+          ? (off: number) => getLikedSongs(off)
+          : (off: number) => (m![1] === 'playlist' ? getPlaylistSongs(m![2], off) : getAlbumSongs(m![2], off));
+        try {
+          full = (await getAllSongs(page, 2000)).songs.map((t) => t.uri);
+        } catch (err) {
+          // Someone else's playlist: Spotify won't list it. Anything else is worth trying again.
+          if (!isListingNotAllowed(err)) return 'failed';
         }
-      }
-      const tail = hiddenTail(current, before, full, !!live.state.shuffle);
-      const f = withoutExplicit(takeoverUris(current, after, tail), 0);
+      } else if ((!ctx && started.includes(current)) || matchesList(before, started)) full = started;
+      const plan = planNextUp({
+        current,
+        before,
+        after,
+        full,
+        shuffle: !!live.state.shuffle,
+        loop: live.state.repeat_mode === 1,
+      });
+      if (!plan) return 'unseen';
+      const f = withoutExplicit(plan.uris, plan.index);
       // Read the player again: the song may have moved on while the list loaded.
       const now = localRef.current ?? remoteRef.current;
       const s = now?.state;
-      if (!now || !s || s.track_window.current_track?.uri !== current || f.index !== 0) {
+      if (!now || !s || s.track_window.current_track?.uri !== current || f.index < 0) {
         bumpQueue();
-        return false;
+        return 'failed';
       }
       const paused = s.paused;
       const position = Math.max(0, Math.round(s.position + (paused ? 0 : Date.now() - now.at)));
@@ -844,15 +859,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // Starting again while paused would play a moment of music; keep it silent here.
       const muted = paused && here;
       if (muted) await playerRef.current?.setVolume(0).catch(() => {});
-      lastUris.current = f.uris;
+      setList(f.uris);
+      const w = queueWindow(f.uris, f.index);
       try {
         markOwn();
-        await startPlayback(target, { uris: f.uris, offset: { position: 0 }, position_ms: position });
+        await startPlayback(target, { uris: w.uris, offset: { position: w.position }, position_ms: position });
       } catch (err) {
         if (muted) void playerRef.current?.setVolume(PLAYER_VOLUME).catch(() => {});
         handleError(err);
         bumpQueue();
-        return false;
+        return 'failed';
       }
       if (paused) {
         await new Promise((r) => setTimeout(r, 400));
@@ -869,9 +885,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       bumpQueue();
       refreshSoon();
-      return true;
+      return 'done';
     },
-    [targetId, showError, bumpQueue, markOwn, patchState, handleError, refreshSoon],
+    [targetId, showError, bumpQueue, markOwn, patchState, handleError, refreshSoon, setList],
   );
 
   const value = useMemo<PlayerContextValue>(() => {
@@ -891,7 +907,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playTracks: (uris, index) => {
         const f = withoutExplicit(uris, index);
         if (f.index < 0) return setNotice({ kind: 'info', text: MESSAGES.explicit });
-        lastUris.current = f.uris;
+        setList(f.uris);
         const w = queueWindow(f.uris, f.index);
         play({ uris: w.uris, offset: { position: w.position } });
       },

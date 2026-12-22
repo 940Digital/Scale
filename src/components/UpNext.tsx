@@ -102,8 +102,9 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
   /**
    * Changes Next up the way a drag asked. It shows straight away; Spotify catches up a moment later.
    * `undo` runs if Spotify couldn't take it (for a song moved out of her queue, it goes back).
+   * `unseen` runs instead when Spotify won't show the whole list, so it has to stay as it is.
    */
-  const editNextUp = (change: (list: Track[]) => Track[], undo?: () => void) => {
+  const editNextUp = (change: (list: Track[]) => Track[], unseen: () => void, undo?: () => void) => {
     const before = upcomingRef.current;
     const after = change(before);
     if (after === before) return;
@@ -112,8 +113,10 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
     void replaceNextUp(
       before.map((t) => t.uri),
       after.map((t) => t.uri),
-    ).then((ok) => {
-      if (!ok) {
+    ).then((result) => {
+      if (result !== 'done') setItems((now) => (now === after ? before : now));
+      if (result === 'unseen') unseen();
+      else if (result === 'failed') {
         undo?.();
         toast("Next up didn't change. Please try again.");
       } else if (wasShuffled) toast('Shuffle is off now, so Next up keeps your order.');
@@ -130,7 +133,12 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
         return;
       }
       insertQueued([item.track], gap);
-      if (item.list === 'nextup') editNextUp((list) => [...list.slice(0, item.index), ...list.slice(item.index + 1)]);
+      if (item.list === 'nextup') {
+        editNextUp(
+          (list) => [...list.slice(0, item.index), ...list.slice(item.index + 1)],
+          () => toast(`Added "${item.track.name}" to your queue. It stays in Next up too.`),
+        );
+      }
     },
   });
   // Next up needs the music on (paused is fine): Spotify can only change it while something plays.
@@ -139,18 +147,26 @@ export function UpNext({ open, docked, onClose }: { open: boolean; docked: boole
     accepts: (item) => !isExplicit(item.track),
     drop: (item: DragItem, gap) => {
       if (item.list === 'nextup') {
-        editNextUp((list) => moveItem(list, item.index, gap));
+        editNextUp(
+          (list) => moveItem(list, item.index, gap),
+          () => toast("Spotify doesn't let Broskify change the order of this list."),
+        );
         return;
       }
       const at = Math.min(gap, upcomingRef.current.length);
       const insert = (list: Track[]) => [...list.slice(0, at), item.track, ...list.slice(at)];
+      // Her queue plays right before Next up, and leaves the rest of the list whole.
+      const queueInstead = () => {
+        insertQueued([item.track], Infinity);
+        toast(`"${item.track.name}" is in your queue instead, so it plays before Next up.`);
+      };
       if (item.list === 'queue' && item.entryId) {
         const from = item.index;
         removeQueued(item.entryId);
-        editNextUp(insert, () => insertQueued([item.track], from));
+        editNextUp(insert, queueInstead, () => insertQueued([item.track], from));
         return;
       }
-      editNextUp(insert);
+      editNextUp(insert, queueInstead);
     },
   });
 

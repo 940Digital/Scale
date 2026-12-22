@@ -3,6 +3,7 @@
 import { API_BASE } from '../config';
 import { session } from '../auth/session';
 import { rememberTracks } from '../player/explicit';
+import { queueWindow } from '../player/nextUp';
 
 export class ApiError extends Error {
   constructor(
@@ -169,11 +170,23 @@ export type PlayBody = (
   | { context_uri: string; offset?: { position: number } | { uri: string } }
 ) & { position_ms?: number };
 
-export function startPlayback(deviceId: string, body: PlayBody): Promise<null> {
-  return request<null>(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  });
+/** Spotify doesn't say how many songs it takes at once. This many has always worked. */
+const SAFE_URIS = 300;
+
+export async function startPlayback(deviceId: string, body: PlayBody): Promise<null> {
+  const send = (b: PlayBody) =>
+    request<null>(`/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(b),
+    });
+  try {
+    return await send(body);
+  } catch (err) {
+    const tooLong = err instanceof ApiError && (err.status === 400 || err.status === 413 || err.status >= 500);
+    if (!tooLong || !('uris' in body) || body.uris.length <= SAFE_URIS) throw err;
+    const w = queueWindow(body.uris, body.offset?.position ?? 0, SAFE_URIS);
+    return send({ ...body, uris: w.uris, offset: { position: w.position } });
+  }
 }
 
 /** Moves the music to another device (a phone, the Spotify app, this browser). */
