@@ -14,6 +14,7 @@ export interface PagedList<T> {
   loadMore: () => void;
   /** Local edits after a change on Spotify, so the list updates without reloading. */
   removeWhere: (match: (item: T) => boolean) => void;
+  removeAt: (index: number) => void;
   insertAt: (index: number, item: T) => void;
   /** Moves the item at `from` to the gap `gap` (0 is the top), after a drag. */
   move: (from: number, gap: number) => void;
@@ -89,6 +90,16 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
     setTotal((t) => (t == null ? t : Math.max(0, t - removed)));
   }, []);
 
+  const removeAt = useCallback((index: number) => {
+    const prev = itemsRef.current;
+    if (index < 0 || index >= prev.length) return;
+    const kept = prev.filter((_, i) => i !== index);
+    itemsRef.current = kept;
+    offsetRef.current = Math.max(0, offsetRef.current - 1);
+    setItems(kept);
+    setTotal((t) => (t == null ? t : Math.max(0, t - 1)));
+  }, []);
+
   const insertAt = useCallback((index: number, item: T) => {
     const next = itemsRef.current.slice();
     next.splice(Math.min(Math.max(index, 0), next.length), 0, item);
@@ -109,5 +120,5 @@ export function usePagedList<T>(fetchPage: (offset: number) => Promise<Page<T>>,
     setItems((prev) => (prev.some(match) ? prev.map((x) => (match(x) ? update(x) : x)) : prev));
   }, []);
 
-  return { items, total, loading, error, errorDetail, hasMore, loadMore, removeWhere, insertAt, move, updateWhere };
+  return { items, total, loading, error, errorDetail, hasMore, loadMore, removeWhere, removeAt, insertAt, move, updateWhere };
 }

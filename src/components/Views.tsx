@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addToPlaylist,
+  CopiesLostError,
   getAlbum,
   getAlbumSongs,
   getArtistSongs,
@@ -146,17 +147,31 @@ export function LikedView({ liked }: { liked: PagedList<Track> }) {
 export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?: () => void }) {
   const { playContext } = usePlayer();
   const { canEdit, toast, fail, queueList, renamePlaylist, deletePlaylist, isOwner, inLibrary } = useSongActions();
-  const fetchPage = useCallback((offset: number) => getPlaylistSongs(playlist.id, offset), [playlist.id]);
-  const list = usePagedList(fetchPage, playlist.id);
+  // Changes to the playlist go to Spotify one at a time, since each one shifts the songs below it.
+  const lastChange = useRef<Promise<unknown>>(Promise.resolve());
+  const inTurn = useCallback(<T,>(change: () => Promise<T>): Promise<T> => {
+    const done = lastChange.current.then(change);
+    lastChange.current = done.catch(() => {});
+    return done;
+  }, []);
+  const fetchPage = useCallback((offset: number) => inTurn(() => getPlaylistSongs(playlist.id, offset)), [inTurn, playlist.id]);
+  const [reloads, setReloads] = useState(0);
+  const list = usePagedList(fetchPage, `${playlist.id}:${reloads}`);
+  const itemsRef = useRef(list.items);
+  itemsRef.current = list.items;
   const notAllowed = isListingNotAllowed(list.errorDetail);
   const count = playlistSongCount(playlist) ?? list.total;
 
   const playAt = useCallback(
     (i: number) => {
       const t = list.items[i];
-      if (t) playContext(playlist.uri, { uri: t.uri });
+      if (!t) return;
+      // Spotify starts at the first copy of a song unless it is told the exact place.
+      const repeated = list.items.slice(0, i).some((x) => x.uri === t.uri);
+      const position = repeated ? inTurn(() => playlistPositions(playlist.id, [i])).then(([p]) => p) : undefined;
+      playContext(playlist.uri, { uri: t.uri, position });
     },
-    [list.items, playContext, playlist.uri],
+    [list.items, playContext, playlist.uri, playlist.id, inTurn],
   );
 
   const editable = canEdit(playlist);
@@ -184,7 +199,7 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
       run: () => deletePlaylist(playlist),
     });
   }
-  const { removeWhere, insertAt, move } = list;
+  const { removeWhere, removeAt, insertAt, move, hasMore } = list;
   const listId = `playlist:${playlist.id}`;
   // Her own playlists take songs dragged in from her queue or Next up, and their songs can be moved.
   useDropZone(editable && !notAllowed ? listId : null, {
@@ -195,9 +210,10 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
         if (gap === from || gap === from + 1) return;
         move(from, gap);
         const to = gap > from ? gap - 1 : gap;
-        playlistPositions(playlist.id, [from, gap])
-          .then(([f, g]) => reorderPlaylist(playlist.id, f, g))
-          .catch((err) => {
+        inTurn(async () => {
+          const [f, g] = await playlistPositions(playlist.id, [from, gap]);
+          await reorderPlaylist(playlist.id, f, g);
+        }).catch((err) => {
           move(to, from < to ? from : from + 1);
           fail(err);
         });
@@ -205,8 +221,10 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
       }
       const t = item.track;
       insertAt(gap, t);
-      playlistPositions(playlist.id, [gap])
-        .then(([g]) => addToPlaylist(playlist.id, [t.uri], g))
+      inTurn(async () => {
+        const [g] = await playlistPositions(playlist.id, [gap]);
+        await addToPlaylist(playlist.id, [t.uri], g);
+      })
         .then(() => toast(`Added "${t.name}" to ${playlist.name}.`))
         .catch((err) => {
           removeWhere((x) => x === t);
@@ -221,20 +239,32 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
             remove: {
               label: 'Remove from this playlist',
               run: (t, i) => {
-                removeWhere((x) => x.uri === t.uri);
-                removeFromPlaylist(playlist.id, t.uri)
+                const shown = itemsRef.current;
+                const copy = shown.slice(0, i).filter((x) => x.uri === t.uri).length;
+                const onlyCopy = !hasMore && shown.filter((x) => x.uri === t.uri).length === 1;
+                removeAt(i);
+                inTurn(() => removeFromPlaylist(playlist.id, t, copy, onlyCopy))
                   .then(() =>
                     toast(`Removed from ${playlist.name}.`, {
                       label: 'Undo',
                       run: () => {
                         insertAt(i, t);
-                        playlistPositions(playlist.id, [i])
-                          .then(([g]) => addToPlaylist(playlist.id, [t.uri], g))
-                          .catch(fail);
+                        inTurn(async () => {
+                          const [g] = await playlistPositions(playlist.id, [i]);
+                          await addToPlaylist(playlist.id, [t.uri], g);
+                        }).catch((err) => {
+                          setReloads((n) => n + 1);
+                          fail(err);
+                        });
                       },
                     }),
                   )
                   .catch((err) => {
+                    if (err instanceof CopiesLostError) {
+                      setReloads((n) => n + 1);
+                      toast(`Spotify also removed other copies of "${t.name}". Add it again to get them back.`);
+                      return;
+                    }
                     insertAt(i, t);
                     fail(err);
                   });
@@ -242,7 +272,7 @@ export function PlaylistView({ playlist, onBack }: { playlist: Playlist; onBack?
             },
           }
         : undefined,
-    [editable, removeWhere, insertAt, playlist.id, playlist.name, toast, fail],
+    [editable, removeAt, insertAt, hasMore, inTurn, playlist.id, playlist.name, toast, fail],
   );
 
   return (

@@ -24,6 +24,8 @@ export interface Track {
   artists: { id?: string; name: string }[];
   /** Spotify's explicit-lyrics flag. Explicit songs are shown but never played. */
   explicit?: boolean;
+  /** Set when Spotify swapped in a version for her country. The playlist itself holds this one. */
+  linked_from?: { uri?: string };
   /** Only the id, for "Go to album". The album's artwork is deliberately not modelled: Broskify never shows it. */
   album?: { id: string };
 }
@@ -357,12 +359,47 @@ export function reorderPlaylist(playlistId: string, from: number, before: number
   });
 }
 
-/** Removes every copy of the song from the playlist (Spotify has no "just this one" option any more). */
-export function removeFromPlaylist(playlistId: string, uri: string): Promise<unknown> {
-  return request(`/playlists/${encodeURIComponent(playlistId)}/items`, {
-    method: 'DELETE',
-    body: JSON.stringify({ items: [{ uri }] }),
-  });
+const listedUri = (t: Track) => t.linked_from?.uri ?? t.uri;
+
+/** The song was removed, but Spotify wouldn't take its other copies back. */
+export class CopiesLostError extends Error {}
+
+/**
+ * Removes one copy of a song from a playlist: the `copy`-th from the top (0 is the first).
+ * Spotify can only remove every copy at once, so the others are put straight back in their places.
+ * `onlyCopy` skips looking for others, for when the whole playlist is on screen and shows just one.
+ */
+export async function removeFromPlaylist(playlistId: string, track: Track, copy: number, onlyCopy: boolean): Promise<void> {
+  const path = `/playlists/${encodeURIComponent(playlistId)}/items`;
+  let listed = listedUri(track);
+  const putBack: number[] = [];
+  if (!onlyCopy) {
+    const all: (Track | null)[] = [];
+    for (;;) {
+      const page = await request<Page<PlaylistEntry | null>>(`${path}?limit=50&offset=${all.length}&market=from_token`);
+      all.push(...page.items.map(songOf));
+      if (page.next === null || !page.items.length) break;
+    }
+    const target = all.flatMap((t, i) => (t?.uri === track.uri ? [i] : []))[copy];
+    if (target === undefined) throw new Error('That song is no longer in the playlist');
+    listed = listedUri(all[target]!);
+    all.forEach((t, i) => {
+      if (t && i !== target && listedUri(t) === listed) putBack.push(i > target ? i - 1 : i);
+    });
+  }
+  await request(path, { method: 'DELETE', body: JSON.stringify({ items: [{ uri: listed }] }) });
+  // From the top down, so each one lands exactly where it was.
+  for (const position of putBack) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await addToPlaylist(playlistId, [listed], position);
+        break;
+      } catch {
+        if (attempt >= 3) throw new CopiesLostError();
+        await sleep(500 * 2 ** attempt);
+      }
+    }
+  }
 }
 
 export function getAlbum(id: string): Promise<AlbumInfo> {

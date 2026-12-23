@@ -90,7 +90,8 @@ interface PlayerContextValue {
    * (added after `uris`); the music waits a few seconds for it.
    */
   playTracks: (uris: string[], index: number, more?: Promise<string[]>) => void;
-  playContext: (contextUri: string, offset?: { uri: string }) => void;
+  /** `position` picks one copy of a song that is in the playlist more than once. */
+  playContext: (contextUri: string, offset?: { uri: string; position?: Promise<number> }) => void;
   togglePlay: () => void;
   next: () => void;
   previous: () => void;
@@ -944,7 +945,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       playContext: (contextUri, offset) => {
         if (offset && explicitStatus(offset.uri)) return setNotice({ kind: 'info', text: MESSAGES.explicit });
-        play(offset ? { context_uri: contextUri, offset } : { context_uri: contextUri });
+        if (!offset) return play({ context_uri: contextUri });
+        const byUri = { context_uri: contextUri, offset: { uri: offset.uri } };
+        if (!offset.position) return play(byUri);
+        playSeq.current += 1;
+        const seq = playSeq.current;
+        // Phones only allow sound that starts inside the tap, and the wait would end it.
+        if (localRef.current || !remoteRef.current) {
+          playerRef.current?.activateElement().catch(() => {});
+          startKeepAlive();
+        }
+        void offset.position.then(
+          (position) => playSeq.current === seq && play({ context_uri: contextUri, offset: { position } }),
+          () => playSeq.current === seq && play(byUri),
+        );
       },
       togglePlay,
       next,
